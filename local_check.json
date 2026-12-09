@@ -1,0 +1,63 @@
+{
+  "device": "cpu",
+  "versions": {
+    "torch": "2.5.1+cpu",
+    "ase": "3.30.0",
+    "e3nn": "0.4.4"
+  },
+  "test_scope": "Geometry, symmetry and gradient checks using unlabeled fixtures",
+  "geometry_checks_passed": [
+    "periodic self-images",
+    "triclinic image enumeration",
+    "atom wrapping",
+    "supercell edge count",
+    "empty edges"
+  ],
+  "models": {
+    "mpnn": {
+      "rotation_max_abs_difference": 0.0,
+      "rotation_hidden_max_abs_difference": 5.960464477539063e-08,
+      "reflection_max_abs_difference": 1.4901161193847656e-08,
+      "reflection_hidden_max_abs_difference": 5.960464477539063e-08,
+      "atom_permutation_max_abs_difference": 1.4901161193847656e-08,
+      "atom_permutation_hidden_max_abs_difference": 1.1920928955078125e-07,
+      "edge_order_max_abs_difference": 0.0,
+      "cell_wrapping_max_abs_difference": 0.0,
+      "supercell_max_abs_difference": 1.4901161193847656e-08,
+      "cutoff_max_abs_difference": 0.0,
+      "batch_max_abs_difference": 0.0,
+      "edge_vector_gradient_norm": 0.0002601896703708917,
+      "adamw_step_passed": true
+    },
+    "weighted": {
+      "rotation_max_abs_difference": 0.0,
+      "rotation_hidden_max_abs_difference": 1.4901161193847656e-08,
+      "reflection_max_abs_difference": 0.0,
+      "reflection_hidden_max_abs_difference": 0.0,
+      "atom_permutation_max_abs_difference": 0.0,
+      "atom_permutation_hidden_max_abs_difference": 1.4901161193847656e-08,
+      "edge_order_max_abs_difference": 0.0,
+      "cell_wrapping_max_abs_difference": 0.0,
+      "supercell_max_abs_difference": 0.0,
+      "cutoff_max_abs_difference": 0.0,
+      "batch_max_abs_difference": 0.0,
+      "edge_vector_gradient_norm": 0.00023641169536858797,
+      "adamw_step_passed": true
+    },
+    "equivariant": {
+      "rotation_max_abs_difference": 0.0,
+      "rotation_hidden_max_abs_difference": 8.381903171539307e-09,
+      "reflection_max_abs_difference": 0.0,
+      "reflection_hidden_max_abs_difference": 8.381903171539307e-09,
+      "atom_permutation_max_abs_difference": 0.0,
+      "atom_permutation_hidden_max_abs_difference": 1.4901161193847656e-08,
+      "edge_order_max_abs_difference": 0.0,
+      "cell_wrapping_max_abs_difference": 0.0,
+      "supercell_max_abs_difference": 0.0,
+      "cutoff_max_abs_difference": 0.0,
+      "batch_max_abs_difference": 0.0,
+      "edge_vector_gradient_norm": 0.0005533002549782395,
+      "adamw_step_passed": true
+    }
+  }
+}

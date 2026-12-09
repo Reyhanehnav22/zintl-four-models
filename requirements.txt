@@ -1,0 +1,14 @@
+# Python 3.12. Install the matching PyTorch CPU or CUDA 12.4 wheel first.
+torch==2.5.1
+mace-torch==0.3.13
+e3nn==0.4.4
+ase==3.30.0
+numpy==1.26.4
+pandas==3.0.6
+scipy==1.17.1
+scikit-learn==1.9.1
+matscipy==1.1.1
+torchmetrics==1.9.0
+# Used by the optional CIF supercell workflow.
+pymatgen==2026.10.24
+pymatgen-core==2026.12.3
