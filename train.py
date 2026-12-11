@@ -12,7 +12,7 @@ from ase.neighborlist import neighbor_list
 from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
 from torch.nn import functional as F
 
-from models import GNN
+from models import make_model
 from ranking import ranking_metrics
 
 SPLITS = ('train', 'validation', 'test')
@@ -221,7 +221,7 @@ def train(args):
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=False)
     (out / 'config.json').write_text(json.dumps(vars(args), indent=2, default=str) + '\n')
-    net = GNN(args.model, args.width, args.depth, args.cutoff).to(device)
+    net = make_model(args.model, args.width, args.depth, args.cutoff).to(device)
     optimizer = torch.optim.AdamW(net.parameters(), lr=0.002)
     scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=args.epochs)
     best_error = float('inf')
@@ -285,7 +285,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--data', default='data')
     parser.add_argument('--out', required=True)
-    parser.add_argument('--model', choices=['mpnn', 'weighted', 'equivariant'], required=True)
+    parser.add_argument('--model', choices=['mpnn', 'weighted', 'equivariant', 'motif'], required=True)
     parser.add_argument('--epochs', type=int, default=100)
     parser.add_argument('--batch', type=int, default=16)
     parser.add_argument('--width', type=int, default=32)

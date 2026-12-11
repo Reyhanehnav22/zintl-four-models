@@ -27,6 +27,7 @@ def main():
     if not frames:
         raise ValueError("The input contains no structures.")
 
+    motif_names = ()
     if args.mace:
         from mace.calculators import MACECalculator
 
@@ -35,24 +36,32 @@ def main():
 
         def predict(atoms):
             atoms.calc = calculator
-            return atoms.get_potential_energy() / len(atoms)
+            return atoms.get_potential_energy() / len(atoms), ()
     else:
-        from models import GNN
+        from models import make_model
         from train import collate, graph
 
         checkpoint = torch.load(args.checkpoint, map_location=device, weights_only=True)
         cutoff, mean, scale = (checkpoint[key] for key in ("cutoff", "mu", "sd"))
         if not np.isfinite(mean) or not np.isfinite(scale) or scale <= 0:
             raise ValueError("Invalid target normalization in the checkpoint.")
-        model = GNN(checkpoint["kind"], checkpoint["width"], checkpoint["depth"], cutoff).to(device)
+        model = make_model(checkpoint["kind"], checkpoint["width"], checkpoint["depth"], cutoff).to(device)
         model.load_state_dict(checkpoint["state"])
         model.eval()
+        if checkpoint["kind"] == "motif":
+            from motif_model import MOTIFS
+
+            motif_names = MOTIFS
         elements = set(checkpoint["elements"]) if "elements" in checkpoint else None
 
         @torch.no_grad()
         def predict(atoms):
-            normalized = model(*collate([graph(atoms, cutoff)], device))
-            return normalized.item() * scale + mean
+            batch = collate([graph(atoms, cutoff)], device)
+            if motif_names:
+                normalized, frequency, cooccurrence = model.evaluate_graph(*batch)
+                descriptors = torch.cat((frequency.flatten(), cooccurrence.flatten()))
+                return normalized.item() * scale + mean, descriptors.tolist()
+            return model(*batch).item() * scale + mean, ()
 
     rows = []
     seen = set()
@@ -68,12 +77,15 @@ def main():
                 raise ValueError(f"{identifier}: elements absent from model training: {sorted(unseen)}.")
         formula = atoms.get_chemical_formula(mode="hill", empirical=True)
         parent = metadata_id(atoms, "parent_id") if "parent_id" in atoms.info else formula
-        energy = predict(atoms)
+        energy, motif_descriptors = predict(atoms)
         if not np.isfinite(energy):
             raise ValueError(f"{identifier}: model returned a nonfinite prediction.")
-        rows.append((identifier, parent, formula, energy))
+        rows.append((identifier, parent, formula, energy, len(atoms), *motif_descriptors))
 
-    data = pd.DataFrame(rows, columns=["structure_id", "parent", "composition", "predicted_eV_atom"])
+    columns = ["structure_id", "parent", "composition", "predicted_eV_atom", "atom_count"]
+    columns.extend(f"motif_{name}" for name in motif_names)
+    columns.extend(f"cooccurrence_{left}__{right}" for left in motif_names for right in motif_names)
+    data = pd.DataFrame(rows, columns=columns)
     data.sort_values(["parent", "composition", "predicted_eV_atom"], kind="stable").to_csv(args.out, index=False)
     groups = data.groupby(["parent", "composition"])["predicted_eV_atom"]
     groups.agg(["count", "mean", "std", "min", "max"]).to_csv(args.out + ".ensemble.csv")

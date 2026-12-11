@@ -125,3 +125,12 @@ class GNN(nn.Module):
         atomic_values = (self.head(self.read(h)) + self.ref(z)).squeeze(-1)
         atom_counts = torch.bincount(g, minlength=n).clamp_min(1)
         return scatter(atomic_values, g, n) / atom_counts
+
+
+def make_model(kind, width, depth, cutoff):
+    """Select a custom architecture with the common graph-batch interface."""
+    if kind == "motif":
+        from motif_model import MotifGNN
+
+        return MotifGNN(width, depth, cutoff)
+    return GNN(kind, width, depth, cutoff)

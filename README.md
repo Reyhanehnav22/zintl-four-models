@@ -1,6 +1,6 @@
 # Zintl materials energy modeling
 
-The project trains four models on one periodic crystal split. The Colab notebook is self-contained and writes the visible project code into its runtime. Its appendix includes the exact official MACE 0.3.13 architecture source for the fitted model, with the upstream license. The MACE training and inference commands use the official package.
+The project trains four atom-level baselines and a motif GNN on one periodic crystal split. The Colab notebook is self-contained and writes the visible project code into its runtime. Its appendix includes the exact official MACE 0.3.13 architecture source for the fitted model, with the upstream license. The MACE training and inference commands use the official package.
 
 ## Train on your dataset
 
@@ -25,9 +25,10 @@ python train.py --model mpnn --device cpu --out results/mpnn
 python train.py --model weighted --device cpu --out results/weighted
 python train.py --model equivariant --device cpu --out results/equivariant
 python mace_run.py --device cpu --out results/mace
+python train.py --model motif --device cpu --out results/motif
 ```
 
-For CUDA, use the `torch==2.5.1+cu124` wheel from `https://download.pytorch.org/whl/cu124` and pass `--device cuda`. The notebook runs an actual e3nn tensor product and backward pass on the selected device before training. The four models share the split, cutoff and held-out metric definitions. Custom defaults are width 32, depth two, a 5 Å cutoff and at most 100 epochs. MACE uses two interactions with `32x0e + 32x1o`, angular order through 2 and correlation order 3. Optimizers, losses, MACE's parameter count and checkpoint criteria differ across architectures.
+For CUDA, use the `torch==2.5.1+cu124` wheel from `https://download.pytorch.org/whl/cu124` and pass `--device cuda`. The notebook runs an actual e3nn tensor product and backward pass on the selected device before training. The five models share the split, cutoff and held-out metric definitions. Custom defaults are width 32, depth two, a 5 Å cutoff and at most 100 epochs. MACE uses two interactions with `32x0e + 32x1o`, angular order through 2 and correlation order 3. Optimizers, losses, MACE's parameter count and checkpoint criteria differ across architectures.
 
 ## Audit findings and changes
 
@@ -63,7 +64,20 @@ python collect_dft.py candidates.xyz dft_runs.csv --out labeled.xyz
 python run_pipeline.py labeled.xyz --group-key parent_id --out results/full_run
 ```
 
-The collector checks convergence and matches each VASP starting geometry to its candidate before recording the final relaxed geometry and total energy. To start from an existing labeled extended XYZ, run `run_pipeline.py` directly. Pass `--energy-key KEY --per-atom` for a source labeled in eV/atom. Use a single compatible DFT protocol and energy convention across the full dataset, including any ordered records you merge. The pipeline trains all four models and writes shared-split metrics and a comparison JSON. These are atom-level baselines for the proposed motif surrogate and temperature-dependent inference.
+The collector checks convergence and matches each VASP starting geometry to its candidate before recording the final relaxed geometry and total energy. To start from an existing labeled extended XYZ, run `run_pipeline.py` directly. Pass `--energy-key KEY --per-atom` for a source labeled in eV/atom. Use a single compatible DFT protocol and energy convention across the full dataset, including any ordered records you merge. The pipeline trains all five models and writes shared-split metrics and a comparison JSON.
+
+## Motif graph and temperature screening
+
+The experimental motif GNN starts with four ideal coordination environments: tetrahedral, octahedral, trigonal bipyramidal and square planar. For each atom, a soft first-shell filter weights the periodic neighbors. Gaussian bins encode neighbor-distance ratios and pairwise angle cosines. The model combines a coordination mismatch with Sinkhorn approximations to entropy-regularized transport between histograms. Learnable prototypes, channel weights and priors turn dissimilarities into fixed-softness motif assignments.
+
+Average assignment weights define motif populations. Products of neighboring assignments, weighted by the radial cutoff, give motif-pair co-occurrences. The motif GNN sends messages between motif nodes using these co-occurrences and mean edge distances. It fits population-weighted motif energies, pair energies and an elemental baseline on the same labels and held-out splits as the comparison models.
+
+```bash
+python screen.py candidates.xyz results/full_run/motif/model.pt --device cpu --out motif_screen.csv
+python temperature.py motif_screen.csv --temperature 300 600 900 --equal-degeneracy --out temperature_results
+```
+
+Temperature screening accepts one parent, composition and atom count per run. It converts predicted eV/atom to eV per configuration for the Boltzmann factor. Supply a `degeneracy` column with known multiplicities, or use `--equal-degeneracy` to explicitly assume equal weights. The outputs contain probabilities, configurational free energy relative to the minimum energy in the sampled set, and weighted averages of motif fractions and co-occurrences. Assignment softness is a model setting distinct from the physical temperature. The result describes the supplied finite ensemble. The research-grade motif dictionary, entropy annealing, explicit shared-ligand descriptors, UBEM, calibrated uncertainty, active DFT selection, and validated transition temperatures remain future work.
 
 ## Verification
 
@@ -74,6 +88,8 @@ The collector checks convergence and matches each VASP starting geometry to its 
 | Custom GNNs | Verified rotation, reflection, atom and edge permutations, periodic wrapping, supercell replication, empty neighborhoods, cutoff masking, disjoint batching, nonzero gradients and AdamW updates. `local_check.json` records the actual CPU run with unlabeled geometry. Original checkpoint layouts loaded strictly and reproduced the original forward outputs within numerical tolerance. |
 | Energy fitting and evaluation | All four models completed a CPU smoke fit using published DFT formation energies and the same 12 train, 1 validation and 3 test structures. Verified checkpoint export, finite metrics, prediction alignment and comparison export. An additional two-epoch equivariant fit reproduced its three held-out predictions after checkpoint reload. A two-epoch official MACE fit completed four optimizer steps. MACE energy predictions passed held-out rotation, inversion, lattice reimaging and atom permutations, and differed by at most $1.59\times10^{-7}$ eV/atom on a doubled cell. |
 | Ranking and optional workflows | Checked tie probabilities on real CaGe₂ labels, split integrity and unseen-element handling, mixed CIF assignment counts, and screening with all four fitted checkpoints. Screening the three held-out geometries without labels reproduced the evaluation predictions to within $3.0\times10^{-9}$ eV/atom. |
+
+The same JARVIS subset was used for a one-epoch CPU workflow test of all five models. The motif GNN passed rotation, atom-permutation and replicated-cell checks and produced nonzero gradients through its matching and message layers. Configuration probabilities from the temperature script matched an independent Boltzmann calculation on published reference energies. These are implementation checks.
 
 The smoke data came from the December 2022 JARVIS-DFT release. The selection used every record with exactly Ca and Ge, at most 24 atoms, and a finite `formation_energy_peratom` label. The default seed was 42. The Figshare ZIP file ID is `38521619` and its SHA-256 is `d4c64660e9e1fa45c82bd8868a96ec10162195eed69636445972c05550d8d0d6`. The notebook contains no DFT labels or smoke scores. The project includes no research dataset. [JARVIS-DFT dataset](https://doi.org/10.6084/m9.figshare.6815699) · [JARVIS-DFT paper](https://doi.org/10.1038/s41524-020-00440-1)
 

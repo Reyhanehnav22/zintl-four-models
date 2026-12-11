@@ -1,4 +1,4 @@
-"""Prepare real labeled crystals and fit all four baselines on a shared split."""
+"""Prepare real labeled crystals and fit the motif GNN and four baselines on a shared split."""
 
 import argparse
 import json
@@ -51,7 +51,7 @@ def main():
         "--cutoff", args.cutoff,
     ]
     results = {}
-    for model in ("mpnn", "weighted", "equivariant", "mace"):
+    for model in ("mpnn", "weighted", "equivariant", "mace", "motif"):
         model_dir = output / model
         if model == "mace":
             execute("mace_run.py", *options, "--out", model_dir)
@@ -59,7 +59,7 @@ def main():
             execute("train.py", *options, "--model", model, "--out", model_dir)
         results[model] = json.loads((model_dir / "metrics.json").read_text())
     (output / "comparison.json").write_text(json.dumps(results, indent=2, allow_nan=False) + "\n")
-    print(f"Completed all four baseline fits. Results: {output / 'comparison.json'}")
+    print(f"Completed the four baseline fits and motif GNN fit. Results: {output / 'comparison.json'}")
 
 
 if __name__ == "__main__":
