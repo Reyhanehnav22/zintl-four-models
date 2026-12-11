@@ -129,6 +129,54 @@ class MotifGNN(nn.Module):
         radial = (radial + 1e-8) / (radial + 1e-8).sum(dim=-1, keepdim=True)
         return angle, radial, degree, mean_length, distance, taper
 
+    @torch.no_grad()
+    def initialize_dictionary(self, batches):
+        """Refine the ideal archetypes from training-only local signatures."""
+        degree_seed = self.coordination.detach().clone()
+        angle_seed = self.angle_logits.softmax(dim=-1)
+        radial_seed = self.radial_logits.softmax(dim=-1)
+        masses = torch.zeros_like(degree_seed)
+        angle_sum = torch.zeros_like(angle_seed)
+        radial_sum = torch.zeros_like(radial_seed)
+        degree_sum = torch.zeros_like(degree_seed)
+        for z, i, _, vectors, _, _ in batches:
+            angle, radial, degree, _, _, _ = self.signatures(len(z), i, vectors)
+            valid = degree > 1e-6
+            angle, radial, degree = angle[valid], radial[valid], degree[valid] / 6
+            mismatch = (
+                (degree[:, None] - degree_seed).square()
+                + (angle[:, None] - angle_seed).square().sum(dim=-1)
+                + (radial[:, None] - radial_seed).square().sum(dim=-1)
+            )
+            memberships = (-mismatch / .08).softmax(dim=-1)
+            masses += memberships.sum(dim=0)
+            angle_sum += memberships.T @ angle
+            radial_sum += memberships.T @ radial
+            degree_sum += memberships.T @ degree
+        # The ideal motif contributes one pseudo-observation and retains empty types.
+        angle = (angle_sum + angle_seed) / (masses[:, None] + 1)
+        radial = (radial_sum + radial_seed) / (masses[:, None] + 1)
+        self.angle_logits.copy_(angle.clamp_min(1e-8).log())
+        self.radial_logits.copy_(radial.clamp_min(1e-8).log())
+        self.coordination.copy_((degree_sum + degree_seed) / (masses + 1))
+        return masses.tolist()
+
+    @torch.no_grad()
+    def dictionary(self, training_mass):
+        return {
+            "angle_cosine_bins": self.angle_bins.tolist(),
+            "radial_ratio_bins": self.radial_bins.tolist(),
+            "archetypes": [
+                {"name": name, "training_site_mass_at_initialization": mass,
+                 "effective_coordination": n * 6, "angle_histogram": a, "radial_histogram": r}
+                for name, mass, n, a, r in zip(
+                    MOTIFS, training_mass, self.coordination.tolist(),
+                    self.angle_logits.softmax(dim=-1).tolist(),
+                    self.radial_logits.softmax(dim=-1).tolist(), strict=True,
+                )
+            ],
+        }
+
     def evaluate_graph(self, z, i, j, vectors, graph, n):
         angle, radial, degree, mean_length, distance, taper = self.signatures(len(z), i, vectors)
         a = entropic_transport(angle[:, None, :], self.angle_logits.softmax(dim=-1)[None, :, :], self.angle_bins)

@@ -77,7 +77,25 @@ python screen.py candidates.xyz results/full_run/motif/model.pt --device cpu --o
 python temperature.py motif_screen.csv --temperature 300 600 900 --equal-degeneracy --out temperature_results
 ```
 
-Temperature screening accepts one parent, composition and atom count per run. It converts predicted eV/atom to eV per configuration for the Boltzmann factor. Supply a `degeneracy` column with known multiplicities, or use `--equal-degeneracy` to explicitly assume equal weights. The outputs contain probabilities, configurational free energy relative to the minimum energy in the sampled set, and weighted averages of motif fractions and co-occurrences. Assignment softness is a model setting distinct from the physical temperature. The result describes the supplied finite ensemble. The research-grade motif dictionary, entropy annealing, explicit shared-ligand descriptors, UBEM, calibrated uncertainty, active DFT selection, and validated transition temperatures remain future work.
+Temperature screening accepts one parent, composition and atom count per run. It converts predicted eV/atom to eV per configuration for the Boltzmann factor. Supply a `degeneracy` column with known multiplicities, or use `--equal-degeneracy` to explicitly assume equal weights. The outputs contain probabilities, configurational free energy relative to the minimum energy in the sampled set, and weighted averages of motif fractions and co-occurrences. Assignment softness is a model setting distinct from the physical temperature. The result describes the supplied finite ensemble. The model uses one training-refined template for each of the four archetypes. Expanded motif sets, entropy annealing, explicit shared-ligand descriptors, UBEM and validated transition temperatures remain future work.
+
+## Motif dictionary, uncertainty and DFT selection
+
+The ideal archetypes seed the motif dictionary. The initializer updates normalized angle, radius and coordination descriptions using only training geometries with fractional memberships. An ideal-template pseudo-observation anchors each type. Then the training objective refines the prototypes jointly with the message network. Each motif fit records its descriptor bins, initial training-site support and final prototypes in `motif_dictionary.json`.
+
+```bash
+python motif_ensemble.py fit --data results/full_run/data --out results/ensemble
+python motif_ensemble.py score --data results/full_run/data --ensemble results/ensemble \
+  --candidates candidates.xyz --calibration calibration.xyz --group-key parent_id \
+  --top 10 --out results/active_round
+python temperature.py results/active_round/candidate_scores.csv \
+  --energy-key mean_eV_atom --temperature 300 600 900 \
+  --equal-degeneracy --member-interval 0.90 --out ensemble_temperature
+```
+
+The ensemble fits the same motif architecture with different seeds on a frozen split. Omit `--calibration` to rank by raw spread and structural novelty without prediction intervals. To calibrate a Gaussian spread multiplier, provide real energy labels from a separate calibration set whose formulas and families are absent from training, early stopping and testing. Specify the same group key as the fitted partition and match its energy convention. The report includes sample counts, nominal coverage and observed coverage on the test split.
+
+Candidate priority averages three percentile ranks: ensemble energy standard deviation, nearest training co-occurrence distance, and motif-population convex-hull violation. The queue is a ranked list of proposed external DFT jobs. After obtaining real labels, add them to the dataset and start the next fit with the intended holdout groups frozen. For temperature screening, filter the candidate table to one parent, composition and atom count. The optional member interval propagates each model’s configuration energies together and reports empirical ensemble quantiles. It uses the ensemble-average motif descriptors and does not inherit the Gaussian calibration multiplier.
 
 ## Verification
 
@@ -89,7 +107,7 @@ Temperature screening accepts one parent, composition and atom count per run. It
 | Energy fitting and evaluation | All four models completed a CPU smoke fit using published DFT formation energies and the same 12 train, 1 validation and 3 test structures. Verified checkpoint export, finite metrics, prediction alignment and comparison export. An additional two-epoch equivariant fit reproduced its three held-out predictions after checkpoint reload. A two-epoch official MACE fit completed four optimizer steps. MACE energy predictions passed held-out rotation, inversion, lattice reimaging and atom permutations, and differed by at most $1.59\times10^{-7}$ eV/atom on a doubled cell. |
 | Ranking and optional workflows | Checked tie probabilities on real CaGe₂ labels, split integrity and unseen-element handling, mixed CIF assignment counts, and screening with all four fitted checkpoints. Screening the three held-out geometries without labels reproduced the evaluation predictions to within $3.0\times10^{-9}$ eV/atom. |
 
-The same JARVIS subset was used for a one-epoch CPU workflow test of all five models. The motif GNN passed rotation, atom-permutation and replicated-cell checks and produced nonzero gradients through its matching and message layers. Configuration probabilities from the temperature script matched an independent Boltzmann calculation on published reference energies. These are implementation checks.
+The same JARVIS subset was used for a one-epoch CPU workflow test of all five models. The motif GNN passed rotation, atom-permutation and replicated-cell checks and produced nonzero gradients through its matching and message layers. Configuration probabilities from the temperature script matched an independent Boltzmann calculation on published reference energies. These are implementation checks. A separate two-seed CPU run refined the motif dictionary, fit an uncertainty scale on two genuine records from one separate CaGe₃ composition, and ranked four unlabeled supercells. The calibration sample is too small to establish predictive coverage.
 
 The smoke data came from the December 2022 JARVIS-DFT release. The selection used every record with exactly Ca and Ge, at most 24 atoms, and a finite `formation_energy_peratom` label. The default seed was 42. The Figshare ZIP file ID is `38521619` and its SHA-256 is `d4c64660e9e1fa45c82bd8868a96ec10162195eed69636445972c05550d8d0d6`. The notebook contains no DFT labels or smoke scores. The project includes no research dataset. [JARVIS-DFT dataset](https://doi.org/10.6084/m9.figshare.6815699) · [JARVIS-DFT paper](https://doi.org/10.1038/s41524-020-00440-1)
 

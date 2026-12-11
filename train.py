@@ -222,6 +222,12 @@ def train(args):
     out.mkdir(parents=True, exist_ok=False)
     (out / 'config.json').write_text(json.dumps(vars(args), indent=2, default=str) + '\n')
     net = make_model(args.model, args.width, args.depth, args.cutoff).to(device)
+    if args.model == 'motif':
+        batches = (
+            collate([graphs[sid] for sid in tr.structure_id.iloc[start:start + args.batch]], device)
+            for start in range(0, len(tr), args.batch)
+        )
+        training_mass = net.initialize_dictionary(batches)
     optimizer = torch.optim.AdamW(net.parameters(), lr=0.002)
     scheduler = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=args.epochs)
     best_error = float('inf')
@@ -269,6 +275,9 @@ def train(args):
     if best_state is None:
         raise RuntimeError('Fitting ended without a finite validation checkpoint.')
     net.load_state_dict(best_state)
+    if args.model == 'motif':
+        dictionary = json.dumps(net.dictionary(training_mass), indent=2, allow_nan=False)
+        (out / 'motif_dictionary.json').write_text(dictionary + '\n')
     test_predictions = predict(net, te, graphs, args.batch, device, mu, sd)
     test_metrics = metrics(te, test_predictions)
     te.assign(prediction=test_predictions).to_csv(out / 'predictions.csv', index=False)

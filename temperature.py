@@ -87,10 +87,30 @@ def main():
     parser.add_argument("--temperature", type=float, nargs="+", required=True, help="Kelvin")
     parser.add_argument("--energy-key", default="predicted_eV_atom")
     parser.add_argument("--equal-degeneracy", action="store_true")
+    parser.add_argument("--member-interval", type=float, help="Empirical interval across joint member predictions")
     parser.add_argument("--out", type=Path, required=True, help="New output directory")
     args = parser.parse_args()
     rows = pd.read_csv(args.predictions, dtype={"structure_id": str, "parent": str, "composition": str})
     summary, weights = ensemble(rows, args.temperature, args.energy_key, args.equal_degeneracy)
+    if args.member_interval is not None:
+        coverage = args.member_interval
+        members = [name for name in rows if name.startswith("member_") and name.endswith("_eV_atom")]
+        if not 0 < coverage < 1 or len(members) < 2:
+            parser.error("--member-interval requires a coverage between zero and one and two or more member columns")
+        scenarios = np.stack([
+            ensemble(rows, args.temperature, key, args.equal_degeneracy)[0].to_numpy(dtype=float)
+            for key in members
+        ])
+        for i, name in enumerate(summary.columns):
+            if name in {"temperature_K", "reference_energy_eV_atom"}:
+                continue
+            values = scenarios[:, :, i]
+            if name in {"free_energy_relative_to_reference_eV_atom", "mean_energy_above_reference_eV_atom"}:
+                reference_col = summary.columns.get_loc("reference_energy_eV_atom")
+                values = values + scenarios[:, :, reference_col] - summary.reference_energy_eV_atom.to_numpy()
+            low, high = np.quantile(values, [(1 - coverage) / 2, (1 + coverage) / 2], axis=0)
+            summary[f"{name}_ensemble_lower"] = low
+            summary[f"{name}_ensemble_upper"] = high
     args.out.mkdir(parents=True, exist_ok=False)
     summary.to_csv(args.out / "temperature_summary.csv", index=False)
     weights.to_csv(args.out / "configuration_probabilities.csv", index=False)
