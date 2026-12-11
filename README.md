@@ -46,15 +46,24 @@ For CUDA, use the `torch==2.5.1+cu124` wheel from `https://download.pytorch.org/
 
 ### Optional configuration workflow and packaging
 
-- **`supercells.py`.** The repeat rescales the lattice and maps each translated parent fractional coordinate into the supercell. Species are grouped by element, and largest-remainder rounding preserves the exact number of copies assigned to each parent site. The multinomial assignment count bounds the requested sample size. Sampling distinguishes explicit assignments and reports shortfalls. Vacancies require a separate occupancy policy, and symmetry-equivalent configurations may remain. Candidate structures carry IDs and no reference labels.
+- **`supercells.py`.** With default settings, the generator chooses a diagonal repeat with 50–100 atoms and requests four random arrangements. Repeat selection prioritizes lower maximum site-occupancy rounding error, then a lower condition number of the supercell lattice. Largest-remainder rounding preserves the number of copies of each site. A species-aware periodic structure comparison rejects symmetry-equivalent candidates at the tolerances recorded in the output report. If fewer than four candidates are found in the default mode, the command fails without writing a partial dataset. Use `--repeat A B C` and `--count N` for explicit sampling. Sites with actual vacancies require a separate occupancy policy.
 - **`screen.py`.** Each candidate is checked for geometry, a unique ID and element coverage when checkpoint metadata is available. Custom predictions use the saved normalization. MACE uses its exported model precision and divides cell energy by atom count. The CSV and its ensemble summary group by parent and reduced composition. Their spread is descriptive of the sampled configurations.
 - **`requirements.txt` and notebook.** Pinned the numerical and upstream packages tested together on Python 3.12. The notebook installs the appropriate PyTorch wheel in an isolated runtime and checks package consistency, keeping Colab's preinstalled Torch, NumPy and associated packages out of the training environment. Visible source cells match the standalone project files. Each model writes held-out predictions and metrics, and the notebook exports a comparison only after all four complete.
 
 ```bash
-python supercells.py parent.cif --repeat 3 3 2 --count 10 --out candidates.xyz
+python supercells.py parent.cif --out candidates.xyz
 python screen.py candidates.xyz results/weighted/model.pt --device cpu --out screening.csv
 python screen.py candidates.xyz results/mace/zintl_mace.model --mace --device cpu --out mace_screening.csv
 ```
+
+For the proposal's DFT dataset, relax each candidate externally. To ingest VASP relaxations, make a CSV with columns `structure_id,vasprun` and one path to `vasprun.xml` or `vasprun.xml.gz` for each candidate ID. Relative paths are resolved from the CSV directory.
+
+```bash
+python collect_dft.py candidates.xyz dft_runs.csv --out labeled.xyz
+python run_pipeline.py labeled.xyz --group-key parent_id --out results/full_run
+```
+
+The collector checks convergence and matches each VASP starting geometry to its candidate before recording the final relaxed geometry and total energy. To start from an existing labeled extended XYZ, run `run_pipeline.py` directly. Pass `--energy-key KEY --per-atom` for a source labeled in eV/atom. Use a single compatible DFT protocol and energy convention across the full dataset, including any ordered records you merge. The pipeline trains all four models and writes shared-split metrics and a comparison JSON. These are atom-level baselines for the proposed motif surrogate and temperature-dependent inference.
 
 ## Verification
 
