@@ -194,6 +194,9 @@ def symmetry_errors(net, crystal_graph, device, sd):
 
 
 def train(args):
+    ligand_sharing = not getattr(args, "no_ligand_sharing", False)
+    if not ligand_sharing and args.model != "motif":
+        raise ValueError("--no-ligand-sharing is available only for the motif model.")
     if min(args.epochs, args.batch, args.depth, args.threads) < 1 or args.width < 4:
         raise ValueError('Epochs, batch size, depth, and threads must be positive, and width at least four.')
     if not 0 <= args.seed < 2**64:
@@ -221,7 +224,9 @@ def train(args):
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=False)
     (out / 'config.json').write_text(json.dumps(vars(args), indent=2, default=str) + '\n')
-    net = make_model(args.model, args.width, args.depth, args.cutoff).to(device)
+    net = make_model(
+        args.model, args.width, args.depth, args.cutoff, ligand_sharing=ligand_sharing
+    ).to(device)
     if args.model == 'motif':
         batches = (
             collate([graphs[sid] for sid in tr.structure_id.iloc[start:start + args.batch]], device)
@@ -265,6 +270,7 @@ def train(args):
             torch.save({
                 'state': best_state, 'kind': args.model, 'width': args.width, 'depth': args.depth,
                 'cutoff': args.cutoff, 'mu': mu, 'sd': sd, 'elements': elements,
+                'ligand_sharing': ligand_sharing,
             }, temp_checkpoint)
             temp_checkpoint.replace(out / 'model.pt')
         else:
@@ -303,6 +309,8 @@ def main(argv=None):
     parser.add_argument('--seed', type=int, default=42)
     parser.add_argument('--device', default='cuda')
     parser.add_argument('--threads', type=int, default=4)
+    parser.add_argument('--no-ligand-sharing', action='store_true',
+                        help='Ablation for --model motif. Exclude shared-ligand features throughout training and inference.')
     return train(parser.parse_args(argv))
 
 

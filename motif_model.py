@@ -93,9 +93,10 @@ class MotifLayer(nn.Module):
 class MotifGNN(nn.Module):
     kind = "motif"
 
-    def __init__(self, width, depth, cutoff):
+    def __init__(self, width, depth, cutoff, *, ligand_sharing=True):
         super().__init__()
         self.cutoff = cutoff
+        self.ligand_sharing = ligand_sharing
         angle_bins = torch.linspace(-1, 1, 12)
         radial_bins = torch.linspace(1, 2, 8)
         self.register_buffer("angle_bins", angle_bins)
@@ -212,7 +213,8 @@ class MotifGNN(nn.Module):
         }
 
     def evaluate_graph(self, z, i, j, vectors, graph, n):
-        angle, radial, degree, mean_length, distance, taper, sharing = self.signatures(len(z), i, vectors, j)
+        sender = j if self.ligand_sharing else None
+        angle, radial, degree, mean_length, distance, taper, sharing = self.signatures(len(z), i, vectors, sender)
         a = entropic_transport(angle[:, None, :], self.angle_logits.softmax(dim=-1)[None, :, :], self.angle_bins)
         r = entropic_transport(radial[:, None, :], self.radial_logits.softmax(dim=-1)[None, :, :], self.radial_bins)
         shape = (degree[:, None] / 6 - self.coordination).square()
@@ -231,8 +233,10 @@ class MotifGNN(nn.Module):
         distance_mass = scatter_sum(product * distance[:, None, None], edge_groups, n)
         mean_distance = distance_mass / co_mass.clamp_min(1e-8) / self.cutoff
         cooccurrence = co_mass / scatter_sum(taper, edge_groups, n).clamp_min(1e-8)[:, None, None]
-        sharing_mass = scatter_sum(product * sharing[:, None, None], edge_groups, n)
-        mean_sharing = sharing_mass / co_mass.clamp_min(1e-8)
+        mean_sharing = torch.zeros_like(co_mass)
+        if sharing is not None:
+            sharing_mass = scatter_sum(product * sharing[:, None, None], edge_groups, n)
+            mean_sharing = sharing_mass / co_mass.clamp_min(1e-8)
         for layer in self.layers:
             nodes = layer(nodes, frequency, cooccurrence, mean_distance, mean_sharing)
         k = len(MOTIFS)

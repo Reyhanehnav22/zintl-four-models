@@ -127,12 +127,12 @@ class GNN(nn.Module):
         return scatter(atomic_values, g, n) / atom_counts
 
 
-def make_model(kind, width, depth, cutoff):
+def make_model(kind, width, depth, cutoff, *, ligand_sharing=True):
     """Select a custom architecture with the common graph-batch interface."""
     if kind == "motif":
         from motif_model import MotifGNN
 
-        return MotifGNN(width, depth, cutoff)
+        return MotifGNN(width, depth, cutoff, ligand_sharing=ligand_sharing)
     return GNN(kind, width, depth, cutoff)
 
 

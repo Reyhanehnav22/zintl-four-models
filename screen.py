@@ -45,7 +45,10 @@ def main():
         cutoff, mean, scale = (checkpoint[key] for key in ("cutoff", "mu", "sd"))
         if not np.isfinite(mean) or not np.isfinite(scale) or scale <= 0:
             raise ValueError("Invalid target normalization in the checkpoint.")
-        model = make_model(checkpoint["kind"], checkpoint["width"], checkpoint["depth"], cutoff).to(device)
+        model = make_model(
+            checkpoint["kind"], checkpoint["width"], checkpoint["depth"], cutoff,
+            ligand_sharing=checkpoint.get("ligand_sharing", True),
+        ).to(device)
         load_model_state(model, checkpoint["state"])
         model.eval()
         if checkpoint["kind"] == "motif":

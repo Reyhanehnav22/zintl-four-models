@@ -117,6 +117,16 @@ The ensemble fits the same motif architecture with different seeds on a frozen s
 
 Candidate priority averages three percentile ranks: ensemble energy standard deviation, nearest training distance in co-occurrence and ligand-sharing features, and motif-population convex-hull violation. The queue is a ranked list of proposed external DFT jobs. After obtaining real labels, add them to the dataset and start the next fit with the intended holdout groups frozen. For temperature screening, filter the candidate table to one parent, composition and atom count. The optional member interval propagates each model’s configuration energies together and reports empirical ensemble quantiles. It uses the ensemble-average motif descriptors and does not inherit the Gaussian calibration multiplier.
 
+## Test the value of shared-ligand features
+
+Run the motif GNN twice per seed on one frozen split. Both fits use the same initialization seed, data order, hyperparameters and validation checkpoint criterion. The ablated fit skips the periodic ligand join and passes zero for its sharing features. Distance and motif co-occurrence still enter both models. Checkpoints record the setting and prediction uses it automatically.
+
+```bash
+python run_ligand_ablation.py --data results/full_run/data --seeds 42 43 44 --out results/ligand_ablation
+```
+
+`paired_comparison.csv` reports MAE, RMSE, Top-1 and Recall@10 for each seed and the difference (with minus without). A negative error difference favors sharing. A positive ranking-score difference favors sharing. Undefined ranking metrics remain blank. The script checks exact agreement of held-out structure IDs and reference labels and records the split fingerprint and training options.
+
 ## Verification
 
 | Scope | Executed checks |

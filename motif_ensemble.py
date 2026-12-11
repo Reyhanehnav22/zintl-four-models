@@ -59,7 +59,10 @@ def members_at(root, spec, device):
         checkpoint = torch.load(root / name, map_location=device, weights_only=True)
         if checkpoint["kind"] != "motif" or checkpoint["cutoff"] != spec["cutoff"]:
             raise ValueError(f"Incompatible motif checkpoint: {name}")
-        model = make_model("motif", checkpoint["width"], checkpoint["depth"], spec["cutoff"]).to(device)
+        model = make_model(
+            "motif", checkpoint["width"], checkpoint["depth"], spec["cutoff"],
+            ligand_sharing=checkpoint.get("ligand_sharing", True),
+        ).to(device)
         load_model_state(model, checkpoint["state"])
         models.append((model.eval(), checkpoint["mu"], checkpoint["sd"]))
     if len(models) < 2:
