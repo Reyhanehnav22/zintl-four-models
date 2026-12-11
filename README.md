@@ -1,8 +1,28 @@
-# Zintl materials energy modeling
+# Modeling chemical disorder in Zintl phases
 
-The project trains four atom-level baselines and a motif GNN on one periodic crystal split. The Colab notebook is self-contained and writes the visible project code into its runtime. Its appendix includes the exact official MACE 0.3.13 architecture source for the fitted model, with the upstream license. The MACE training and inference commands use the official package.
+This project implements parts of the Gorai–Sparks proposal for learning how local structural motifs affect the energetics of disordered Zintl phases. Its main model is a motif-based graph neural network. It softly assigns each atomic environment to learned motif archetypes and passes messages using motif populations, co-occurrence, distances, and shared ligands across periodic boundaries. Four atom-level baselines (MPNN, weighted MPNN, an equivariant e3nn GNN, and official MACE) use the same data split for comparison.
+
+## How the code maps to the proposal
+
+| Proposal stage | Current implementation |
+| --- | --- |
+| **Task 1 · Prototype selection** | Start with a supplied parent CIF. Database mining and automatic Wyckoff-based prototype classification remain external. |
+| **Task 2 · Ordered and disordered DFT data** | Generate four candidate supercells of 50–100 atoms by default and filter symmetry-equivalent arrangements. After external VASP relaxation, import the converged geometry and total energy for each candidate. |
+| **Task 3 · Motif-based energy model** | Refine four archetypes on training structures, learn soft assignments and motif interactions, and compare the motif GNN against four baselines. Independently fitted motif models estimate energy spread. Separate labeled families support interval calibration. |
+| **Task 4 · Temperature-dependent screening** | Apply Boltzmann weights to a supplied ensemble of configurations with a shared composition and cell size. Report configuration probabilities, configurational free energy, and temperature-weighted motif statistics. |
+| **Task 5 · DFT validation loop** | Rank candidate structures using model disagreement and motif novelty to form a queue for external DFT. Return converged labels to the next training round. |
+
+The workflow has been tested with public data. The project still needs its research DFT dataset for assessment of energy accuracy, uncertainty calibration, and transition temperatures. The Colab notebook includes the model code and the upstream MACE source and license.
 
 ## Train on your dataset
+
+For already-relaxed Zintl structures with DFT energies, use `run_pipeline.py` to prepare a shared split and train all five models. If you have individual VASP outputs, use [the DFT collection workflow](#optional-configuration-workflow-and-packaging) first.
+
+```bash
+python run_pipeline.py labeled.xyz --group-key parent_id --out results/full_run
+```
+
+Include `--group-key parent_id` when the structures carry a parent-family ID. This keeps supercells from the same family together.
 
 Use an ordered, fully periodic extended XYZ file with a unique `structure_id` for each record and a finite reference energy in electronvolts. The default key is `REF_energy`, in total eV per cell. Use `--energy-key KEY` for another key and `--per-atom` when the source reports eV/atom. Preparation multiplies per-atom labels by the number of atoms to write canonical cell targets. Use the same DFT protocol and energy reference across all frames. For numeric-looking IDs whose leading zeros are meaningful, store them as string metadata in ASE extended XYZ.
 
