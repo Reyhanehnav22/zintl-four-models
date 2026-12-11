@@ -134,3 +134,12 @@ def make_model(kind, width, depth, cutoff):
 
         return MotifGNN(width, depth, cutoff)
     return GNN(kind, width, depth, cutoff)
+
+
+def load_model_state(model, state):
+    """Read pre-sharing motif checkpoints with the additional terms fixed to zero."""
+    if model.kind == "motif":
+        sharing = {key: value for key, value in model.state_dict().items() if key.endswith("sharing.weight")}
+        if sharing.keys().isdisjoint(state):
+            state = {**state, **{key: torch.zeros_like(value) for key, value in sharing.items()}}
+    model.load_state_dict(state)

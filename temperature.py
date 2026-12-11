@@ -53,6 +53,10 @@ def ensemble(rows, temperatures, energy_key, equal_degeneracy=False):
         or (pairs.sum(axis=1) > 1 + 1e-5).any()
     ):
         raise ValueError("Motif pair frequencies must be finite and nonnegative, with total mass at most one.")
+    sharing_columns = [column for column in rows if column.startswith("sharing_")]
+    sharing = rows[sharing_columns].to_numpy(dtype=float)
+    if sharing_columns and (not np.isfinite(sharing).all() or (sharing < 0).any()):
+        raise ValueError("Shared-ligand counts must be finite and nonnegative.")
     delta = energy - energy.min()
     thermal_energy = kB * temperatures
     if (thermal_energy <= 0).any():
@@ -72,6 +76,8 @@ def ensemble(rows, temperatures, energy_key, equal_degeneracy=False):
     for name, result in zip(motif_columns, (probabilities @ motifs).T, strict=True):
         summary[name] = result
     for name, result in zip(pair_columns, (probabilities @ pairs).T, strict=True):
+        summary[name] = result
+    for name, result in zip(sharing_columns, (probabilities @ sharing).T, strict=True):
         summary[name] = result
     weights = pd.DataFrame({
         "temperature_K": np.repeat(temperatures, len(rows)),

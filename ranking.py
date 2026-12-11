@@ -11,6 +11,14 @@ def hit_probability(size, positives, draws):
     return 1 - comb(size - positives, draws) / comb(size, draws)
 
 
+def top_k_membership(values, k, atol):
+    """Probability that each item belongs to top k under uniform boundary tie breaking."""
+    cutoff = np.partition(values, k - 1)[k - 1]
+    tied = np.isclose(values, cutoff, rtol=0, atol=atol)
+    below = (values < cutoff) & ~tied
+    return below.astype(float) + tied * ((k - below.sum()) / tied.sum())
+
+
 def ranking_metrics(y, pred, groups, atol=1e-8):
     y = np.asarray(y, dtype=float)
     pred = np.asarray(pred, dtype=float)
@@ -24,6 +32,7 @@ def ranking_metrics(y, pred, groups, atol=1e-8):
 
     top1, top5, random1, random5 = [], [], [], []
     regret, random_regret, relative, ties, rank = [], [], [], [], []
+    recall10, random_recall10 = [], []
     unrankable = 0
     singletons = 0
     for group in np.unique(groups):
@@ -33,6 +42,12 @@ def ranking_metrics(y, pred, groups, atol=1e-8):
         if size < 2:
             singletons += 1
             continue
+
+        if size > 10:
+            best_reference = top_k_membership(actual, 10, atol)
+            best_prediction = top_k_membership(predicted, 10, atol)
+            recall10.append(float(best_reference @ best_prediction / 10))
+            random_recall10.append(10 / size)
 
         truth = np.isclose(actual, actual.min(), rtol=0, atol=atol)
         predicted_min = np.isclose(predicted, predicted.min(), rtol=0, atol=atol)
@@ -67,6 +82,9 @@ def ranking_metrics(y, pred, groups, atol=1e-8):
         "top5_accuracy": macro(top5),
         "random_top1_accuracy": macro(random1),
         "random_top5_accuracy": macro(random5),
+        "recall_at_10": macro(recall10),
+        "random_recall_at_10": macro(random_recall10),
+        "recall_at_10_groups": len(recall10),
         "relative_MAE": macro(relative),
         "within_005": float(np.mean(errors <= 0.05)),
         "within_010": float(np.mean(errors <= 0.10)),

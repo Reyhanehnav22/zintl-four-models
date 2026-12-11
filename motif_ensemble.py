@@ -14,7 +14,7 @@ from scipy.spatial import ConvexHull, cKDTree
 from scipy.stats import norm, rankdata
 import torch
 
-from models import make_model
+from models import load_model_state, make_model
 from motif_model import MOTIFS
 from prepare import metadata_id, total_energy
 from train import collate, graph, load
@@ -60,7 +60,7 @@ def members_at(root, spec, device):
         if checkpoint["kind"] != "motif" or checkpoint["cutoff"] != spec["cutoff"]:
             raise ValueError(f"Incompatible motif checkpoint: {name}")
         model = make_model("motif", checkpoint["width"], checkpoint["depth"], spec["cutoff"]).to(device)
-        model.load_state_dict(checkpoint["state"])
+        load_model_state(model, checkpoint["state"])
         models.append((model.eval(), checkpoint["mu"], checkpoint["sd"]))
     if len(models) < 2:
         raise ValueError("Uncertainty estimation requires at least two ensemble members.")
@@ -69,7 +69,7 @@ def members_at(root, spec, device):
 
 @torch.no_grad()
 def predict(graphs, models, device, batch_size):
-    energies, motifs, pairs = [], [], []
+    energies, motifs, pairs, sharing = [], [], [], []
     for start in range(0, len(graphs), batch_size):
         batch = collate(graphs[start:start + batch_size], device)
         outputs = [model.evaluate_graph(*batch) for model, _, _ in models]
@@ -79,7 +79,8 @@ def predict(graphs, models, device, batch_size):
         ], dim=1).cpu().numpy())
         motifs.append(torch.stack([output[1] for output in outputs]).mean(0).cpu().numpy())
         pairs.append(torch.stack([output[2] for output in outputs]).mean(0).flatten(1).cpu().numpy())
-    return np.concatenate(energies), np.concatenate(motifs), np.concatenate(pairs)
+        sharing.append(torch.stack([output[3] for output in outputs]).mean(0).flatten(1).cpu().numpy())
+    return tuple(np.concatenate(values) for values in (energies, motifs, pairs, sharing))
 
 
 def hull_violation(train, candidates, tolerance=1e-6):
@@ -143,7 +144,7 @@ def score(args):
     train_ids = rows.loc[rows.split == "train", "structure_id"].tolist()
     elements = {int(z) for sid in train_ids for z in structures[sid].numbers}
     models = members_at(args.ensemble, spec, args.device)
-    _, train_motifs, train_pairs = predict([graphs[sid] for sid in train_ids], models, args.device, args.batch)
+    _, train_motifs, train_pairs, train_sharing = predict([graphs[sid] for sid in train_ids], models, args.device, args.batch)
     labeled_ids = set(rows.structure_id)
     calibration = {"status": "uncalibrated", "ensemble_members": len(models)}
     scale = None
@@ -161,13 +162,19 @@ def score(args):
             total_energy(atoms, args.energy_key, args.per_atom, sid) / len(atoms)
             for atoms, sid in zip(frames, ids, strict=True)
         ])
-        predictions, _, _ = predict(cal_graphs, models, args.device, args.batch)
+        predictions, _, _, _ = predict(cal_graphs, models, args.device, args.batch)
         scale, group_count = calibration_scale(references, predictions, np.asarray(groups), args.spread_floor)
         multiplier = norm.ppf((1 + args.coverage) / 2)
         test = rows.loc[rows.split == "test"]
-        test_pred, _, _ = predict([graphs[sid] for sid in test.structure_id], models, args.device, args.batch)
+        test_pred, _, _, _ = predict([graphs[sid] for sid in test.structure_id], models, args.device, args.batch)
         half_width = multiplier * scale * np.maximum(test_pred.std(axis=1, ddof=1), args.spread_floor)
-        in_interval = np.abs(test.energyperatom.to_numpy() - test_pred.mean(axis=1)) <= half_width
+        test_error = np.abs(test.energyperatom.to_numpy() - test_pred.mean(axis=1))
+        in_interval = test_error <= half_width
+        nominal_levels = np.linspace(.1, .9, 9)
+        intervals = norm.ppf((1 + nominal_levels) / 2)[:, None] * (
+            scale * np.maximum(test_pred.std(axis=1, ddof=1), args.spread_floor)
+        )
+        coverages = (test_error <= intervals).mean(axis=1)
         calibration.update({
             "status": "gaussian_scale_fitted",
             "scale": scale,
@@ -176,14 +183,17 @@ def score(args):
             "nominal_coverage": args.coverage,
             "heldout_empirical_coverage": float(in_interval.mean()),
             "heldout_structures": len(test),
+            "heldout_mean_absolute_coverage_error": float(np.abs(coverages - nominal_levels).mean()),
             "spread_floor_eV_atom": args.spread_floor,
         })
 
     frames, ids, pool_graphs = input_rows(args.candidates, cutoff, elements, labeled_ids)
-    energies, motifs, pairs = predict(pool_graphs, models, args.device, args.batch)
+    energies, motifs, pairs, sharing = predict(pool_graphs, models, args.device, args.batch)
     center = energies.mean(axis=1)
     spread = energies.std(axis=1, ddof=1)
-    sro_distance = cKDTree(train_pairs).query(pairs)[0]
+    train_sro = np.column_stack((train_pairs, train_pairs * train_sharing / (1 + train_sharing)))
+    pool_sro = np.column_stack((pairs, pairs * sharing / (1 + sharing)))
+    sro_distance = cKDTree(train_sro).query(pool_sro)[0]
     outside = hull_violation(train_motifs, motifs)
     priority = sum(rankdata(values) for values in (spread, sro_distance, outside)) / (3 * len(ids))
     report = pd.DataFrame({
@@ -203,10 +213,10 @@ def score(args):
         report[f"member_{index}_eV_atom"] = pd.Series(values)
     for name, values in zip(MOTIFS, motifs.T, strict=True):
         report[f"motif_{name}"] = pd.Series(values)
-    for (left, right), values in zip(
-        ((left, right) for left in MOTIFS for right in MOTIFS), pairs.T, strict=True
-    ):
-        report[f"cooccurrence_{left}__{right}"] = pd.Series(values)
+    pair_types = [(left, right) for left in MOTIFS for right in MOTIFS]
+    for (left, right), frequency, count in zip(pair_types, pairs.T, sharing.T, strict=True):
+        report[f"cooccurrence_{left}__{right}"] = pd.Series(frequency)
+        report[f"sharing_{left}__{right}"] = pd.Series(count)
     if scale is not None:
         bounds = multiplier * scale * np.maximum(spread, args.spread_floor)
         report = report.assign(

@@ -44,18 +44,47 @@ def archetypes():
     )
 
 
+def shared_ligands(receiver, sender, vectors, shell, n, order, counts, offsets):
+    """Count soft shared neighbors of each directed edge in the same periodic image."""
+    edges = torch.arange(len(receiver), device=receiver.device)
+    neighbor_count = counts[receiver]
+    owner = torch.repeat_interleave(edges, neighbor_count)
+    starts = neighbor_count.cumsum(0) - neighbor_count
+    left = order[offsets[receiver[owner]] + torch.arange(len(owner), device=owner.device) - starts[owner]]
+
+    # A common atom index alone is insufficient because it can have multiple images.
+    edge_keys = receiver * n + sender
+    key_order = edge_keys.argsort()
+    sorted_keys = edge_keys[key_order]
+    keys = sender[owner] * n + sender[left]
+    begin = torch.searchsorted(sorted_keys, keys)
+    end = torch.searchsorted(sorted_keys, keys, right=True)
+    matches = end - begin
+    candidate = torch.repeat_interleave(torch.arange(len(keys), device=keys.device), matches)
+    match_offsets = matches.cumsum(0) - matches
+    right = key_order[begin[candidate] + torch.arange(len(candidate), device=keys.device) - match_offsets[candidate]]
+    centers = owner[candidate]
+    left = left[candidate]
+    image_error = vectors[left] - vectors[centers] - vectors[right]
+    same_image = (image_error.square().sum(dim=-1) <= 1e-8).to(shell.dtype)
+    return scatter_sum(shell[left] * shell[right] * same_image, centers, len(receiver))
+
+
 class MotifLayer(nn.Module):
     def __init__(self, width):
         super().__init__()
         self.message = nn.Sequential(nn.Linear(2 * width + 2, width), nn.SiLU(), nn.Linear(width, width))
         self.update = nn.Sequential(nn.Linear(2 * width, width), nn.SiLU(), nn.Linear(width, width))
+        self.sharing = nn.Linear(1, width, bias=False)
+        nn.init.zeros_(self.sharing.weight)
 
-    def forward(self, nodes, frequency, cooccurrence, distance):
+    def forward(self, nodes, frequency, cooccurrence, distance, sharing):
         k = nodes.shape[1]
         receiver = nodes[:, :, None].expand(-1, -1, k, -1)
         sender = nodes[:, None, :].expand(-1, k, -1, -1)
         edge = torch.stack((cooccurrence, distance), dim=-1)
         messages = self.message(torch.cat((receiver, sender, edge), dim=-1))
+        messages = messages + self.sharing(sharing.unsqueeze(-1))
         weights = cooccurrence * frequency[:, None, :]
         aggregate = (messages * weights.unsqueeze(-1)).sum(dim=2)
         return nodes + self.update(torch.cat((nodes, aggregate), dim=-1))
@@ -91,10 +120,12 @@ class MotifGNN(nn.Module):
         self.layers = nn.ModuleList(MotifLayer(width) for _ in range(depth))
         self.site_energy = nn.Linear(width, 1)
         self.pair_energy = nn.Sequential(nn.Linear(2 * width + 2, width), nn.SiLU(), nn.Linear(width, 1))
+        self.pair_sharing = nn.Linear(1, 1, bias=False)
+        nn.init.zeros_(self.pair_sharing.weight)
         self.reference = nn.Embedding(119, 1)
         nn.init.zeros_(self.reference.weight)
 
-    def signatures(self, n, receiver, vectors):
+    def signatures(self, n, receiver, vectors, sender=None):
         distance = vectors.norm(dim=-1).clamp_min(1e-8)
         nearest = distance.new_full((n,), float("inf")).scatter_reduce(
             0, receiver, distance, reduce="amin", include_self=True
@@ -127,7 +158,10 @@ class MotifGNN(nn.Module):
         )
         angle = (angle + 1e-8) / (angle + 1e-8).sum(dim=-1, keepdim=True)
         radial = (radial + 1e-8) / (radial + 1e-8).sum(dim=-1, keepdim=True)
-        return angle, radial, degree, mean_length, distance, taper
+        sharing = None if sender is None else shared_ligands(
+            receiver, sender, vectors, shell, n, order, counts, offsets
+        )
+        return angle, radial, degree, mean_length, distance, taper, sharing
 
     @torch.no_grad()
     def initialize_dictionary(self, batches):
@@ -140,7 +174,7 @@ class MotifGNN(nn.Module):
         radial_sum = torch.zeros_like(radial_seed)
         degree_sum = torch.zeros_like(degree_seed)
         for z, i, _, vectors, _, _ in batches:
-            angle, radial, degree, _, _, _ = self.signatures(len(z), i, vectors)
+            angle, radial, degree, _, _, _, _ = self.signatures(len(z), i, vectors)
             valid = degree > 1e-6
             angle, radial, degree = angle[valid], radial[valid], degree[valid] / 6
             mismatch = (
@@ -178,7 +212,7 @@ class MotifGNN(nn.Module):
         }
 
     def evaluate_graph(self, z, i, j, vectors, graph, n):
-        angle, radial, degree, mean_length, distance, taper = self.signatures(len(z), i, vectors)
+        angle, radial, degree, mean_length, distance, taper, sharing = self.signatures(len(z), i, vectors, j)
         a = entropic_transport(angle[:, None, :], self.angle_logits.softmax(dim=-1)[None, :, :], self.angle_bins)
         r = entropic_transport(radial[:, None, :], self.radial_logits.softmax(dim=-1)[None, :, :], self.radial_bins)
         shape = (degree[:, None] / 6 - self.coordination).square()
@@ -197,8 +231,10 @@ class MotifGNN(nn.Module):
         distance_mass = scatter_sum(product * distance[:, None, None], edge_groups, n)
         mean_distance = distance_mass / co_mass.clamp_min(1e-8) / self.cutoff
         cooccurrence = co_mass / scatter_sum(taper, edge_groups, n).clamp_min(1e-8)[:, None, None]
+        sharing_mass = scatter_sum(product * sharing[:, None, None], edge_groups, n)
+        mean_sharing = sharing_mass / co_mass.clamp_min(1e-8)
         for layer in self.layers:
-            nodes = layer(nodes, frequency, cooccurrence, mean_distance)
+            nodes = layer(nodes, frequency, cooccurrence, mean_distance, mean_sharing)
         k = len(MOTIFS)
         pair_features = torch.cat((
             nodes[:, :, None].expand(-1, -1, k, -1),
@@ -206,9 +242,10 @@ class MotifGNN(nn.Module):
             torch.stack((cooccurrence, mean_distance), dim=-1),
         ), dim=-1)
         positional = (self.site_energy(nodes).squeeze(-1) * frequency).sum(dim=-1)
-        pair = (self.pair_energy(pair_features).squeeze(-1) * cooccurrence).sum(dim=(-1, -2))
+        pair_values = self.pair_energy(pair_features) + self.pair_sharing(mean_sharing.unsqueeze(-1))
+        pair = (pair_values.squeeze(-1) * cooccurrence).sum(dim=(-1, -2))
         baseline = scatter_sum(self.reference(z).squeeze(-1), graph, n) / count
-        return positional + pair + baseline, frequency, cooccurrence
+        return positional + pair + baseline, frequency, cooccurrence, mean_sharing
 
     def forward(self, z, i, j, v, g, n):
         return self.evaluate_graph(z, i, j, v, g, n)[0]
