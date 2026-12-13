@@ -33,7 +33,7 @@ def fcc_features(a):
     return vector
 
 
-def run(root, out, epochs, seeds, ce):
+def run(root, out, epochs, seeds, ce, exploratory=False):
     if epochs < 2 or len(set(seeds)) != len(seeds) or len(seeds)<2:
         raise ValueError('Use at least two unique seeds and two epochs')
     torch.set_num_threads(1)
@@ -64,6 +64,10 @@ def run(root, out, epochs, seeds, ce):
         report.append(dict(model=label,seed=seed,split=part,**scores))
         rows.assign(prediction=values).to_csv(out/f'{label}-{seed}-{part}.csv',index=False)
         print(label,seed,part,scores['MAE'],scores['recall_at_10'],flush=True)
+    if exploratory:
+        del sets['test']
+        if ce:
+            raise ValueError('Run the CE separately')
     if ce:
         def features(rows):
             return [fcc_features(frames[s]) for s in rows.structure_id]
@@ -73,7 +77,7 @@ def run(root, out, epochs, seeds, ce):
             record('fcc_pair_ce',0,part,fit.predict(features(sets[part])))
     ensemble = {name:[] for name in sets}
     for seed in seeds:
-        for arm in ARMS:
+        for arm in (('local_chem',) if exploratory else ARMS):
             torch.manual_seed(seed)
             rng = np.random.default_rng(seed)
             net = Sparks(arm)
@@ -95,15 +99,15 @@ def run(root, out, epochs, seeds, ce):
                     optimizer.step()
                 schedule.step()
             net.eval()
-            if arm=='full':
+            if arm in ('full','local_chem'):
                 torch.save(dict(state=net.state_dict(),mu=mu,sd=sd,stamp=stamp),out/f'member-{seed}.pt')
             with torch.no_grad():
                 for part,rows in sets.items():
-                    if part=='calibration' and arm!='full':
+                    if part=='calibration' and arm not in ('full','local_chem'):
                         continue
                     outputs=[net.explain(*batch) for batch in batches(rows)]
                     pred=torch.cat([v['energy'] for v in outputs]).numpy().astype(float)*sd+mu
-                    if arm=='full':
+                    if arm in ('full','local_chem'):
                         ensemble[part].append(pred)
                         terms={k:torch.cat([v[k] for v in outputs]).numpy()*sd for k in ('site','pair','phi','baseline')}
                         terms['baseline']+=mu
@@ -116,7 +120,7 @@ def run(root, out, epochs, seeds, ce):
     if 'calibration' in sets:
         cal = sets['calibration']
         scale, families = calibration_scale(cal.energyperatom.values,np.stack(ensemble['calibration'],1),cal.group.values,.001)
-    for part in ('validation','test'):
+    for part in (('validation',) if exploratory else ('validation','test')):
         y=np.stack(ensemble[part],1)
         record('ensemble',0,part,y.mean(1))
         if scale is not None:
@@ -128,7 +132,7 @@ def run(root, out, epochs, seeds, ce):
             pd.DataFrame(dict(nominal=levels,observed=observed)).to_csv(out/f'coverage-{part}.csv',index=False)
     assert stamp == fingerprint(root)
     pd.DataFrame(report).to_csv(out/'metrics.csv',index=False)
-    (out/'run.json').write_text(json.dumps(dict(stamp=stamp,epochs=epochs,seeds=seeds,scale=scale),allow_nan=False))
+    (out/'run.json').write_text(json.dumps(dict(stamp=stamp,epochs=epochs,seeds=seeds,scale=scale,exploratory=exploratory),allow_nan=False))
 
 
 if __name__=='__main__':
@@ -138,5 +142,6 @@ if __name__=='__main__':
     parser.add_argument('--epochs',type=int,default=4)
     parser.add_argument('--seeds',type=int,nargs='+',default=[42,43,44])
     parser.add_argument('--fcc-ce',action='store_true')
+    parser.add_argument('--exploratory',action='store_true')
     a=parser.parse_args()
-    run(a.data,a.out,a.epochs,a.seeds,a.fcc_ce)
+    run(a.data,a.out,a.epochs,a.seeds,a.fcc_ce,a.exploratory)

@@ -32,7 +32,7 @@ def members(root, folder):
         state=torch.load(folder/f'member-{seed}.pt',map_location='cpu',weights_only=True)
         if state['stamp']!=stamp:
             raise ValueError('Different checkpoint split')
-        net=Sparks()
+        net=Sparks('local_chem' if meta.get('exploratory') else 'full')
         net.load_state_dict(state['state'])
         result.append((net.eval(),state['mu'],state['sd']))
     return result, meta['scale'] if meta['scale'] is not None else 1.
@@ -70,6 +70,7 @@ def screen(parent, mobile, count, substitute, models, scale, t, out, ordered=Non
         features.append(obs)
     energies=np.array(energies)
     mean=energies.mean(0)
+    ambiguous = ordered is None and (np.abs(mean-mean.min())<=1e-8).sum()>1
     if ordered is None:
         ordered=int(mean.argmin())
     if not 0<=ordered<len(reps):
@@ -83,6 +84,10 @@ def screen(parent, mobile, count, substitute, models, scale, t, out, ordered=Non
         *[c+'_low' for c in cols],*[c+'_high' for c in cols],'ordered','partial','random'])
     curves['phase']=np.array(['ordered','partial','random'])[phase.argmax(1)]
     curves['confidence']=phase.max(1)
+    if ambiguous:
+        curves[['ordered','partial','random','confidence','Q','Q_low','Q_high']] = np.nan
+        curves['phase']='unresolved'
+        tc[:]=np.nan
     curves.to_csv(out/'curves.csv',index=False)
     finite=tc[1:][np.isfinite(tc[1:])]
     ranking=pd.DataFrame(dict(orbit=np.arange(len(g)),decoration=[str(o[0]) for o in groups],
@@ -91,7 +96,7 @@ def screen(parent, mobile, count, substitute, models, scale, t, out, ordered=Non
     ranking.sort_values('mean_eV_atom').to_csv(out/'ranked.csv',index=False)
     np.savez(out/'posterior.npz',members=energies,features=obs,temperatures=t,crossings=tc)
     summary=dict(composition=reps[0].get_chemical_formula(empirical=True),states=int(sum(g)),
-        orbits=len(g),reference=int(ordered),crossing_K=float(tc[0]) if np.isfinite(tc[0]) else None,
+        orbits=len(g),reference=None if ambiguous else int(ordered),crossing_K=float(tc[0]) if np.isfinite(tc[0]) else None,
         crossing_fraction=len(finite)/draws,conditional_interval_K=np.quantile(finite,[.025,.975]).tolist()
         if len(finite) else None,cpu_seconds=time.process_time()-start)
     (out/'screen.json').write_text(json.dumps(summary,indent=2,allow_nan=False))
@@ -129,7 +134,7 @@ def validate(root, out, models, t, reps, groups, mean, obs):
     Q=disorder(p,g,ordered)
     report=dict(ids=ids,degeneracies=g.tolist(),max_abs_F_error=float(abs(F-direct).max()),
         reference_midpoint_K=float(crossing(t,Q)) if np.isfinite(crossing(t,Q)) else None,
-        reference_lowest=int(energy.argmin()),predicted_lowest=int(mean.argmin()),
+        reference_lowest=int(energy.argmin()),predicted_minima=np.flatnonzero(mean-mean.min()<=1e-8).tolist(),
         energy_mae_eV_atom=float(abs(mean-energy).mean()),max_probability_error=float(abs(p-approx).max()))
     print(report)
     (out/'enumeration.json').write_text(json.dumps(report,indent=2))
@@ -166,6 +171,8 @@ if __name__=='__main__':
     torch.set_num_threads(1)
     models,scale=members(args.data,args.models)
     t=np.arange(*args.grid,dtype=float)
+    if not args.parent and json.loads((args.models/'run.json').read_text()).get('exploratory'):
+        parser.error('Exploratory model is validation-only. No test benchmark.')
     if args.parent:
         parent=read(args.parent)
         if not args.mobile or not args.substitute or not args.count:

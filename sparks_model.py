@@ -20,6 +20,9 @@ class Sparks(MotifGNN):
         self.length_weight = nn.Parameter(torch.tensor(-2.))
         self.sro = nn.Parameter(torch.zeros(2, k, k))
         self.mode = nn.Linear(4, 1, bias=False)
+        if variant == 'local_chem':
+            self.environ = nn.Sequential(nn.Linear(238,width),nn.SiLU(),nn.Linear(width,width))
+            self.preferences = nn.Linear(238,k,bias=False)
         if variant == 'fixed':
             self.atom_branch = GNN('mpnn', width, depth, cutoff)
             self.fusion = nn.Linear(2, 1)
@@ -45,6 +48,10 @@ class Sparks(MotifGNN):
         mismatch = (torch.stack([shape,*costs],-1)*F.softplus(self.channel_weights)).sum(-1)
         if self.ready and self.variant != 'no_chem':
             mismatch = mismatch + F.softplus(self.chemical_weight)*(chem[:,None]-self.chemistry).square().sum(-1)
+        if self.variant == 'local_chem':
+            # Equal geometric prototypes on an ideal lattice can have identical
+            # chemistry centroids. Learn site-dependent priors from the training batch.
+            mismatch = mismatch - self.preferences(chem)
         if self.variant == 'fixed':
             q = F.one_hot(mismatch.argmin(-1), len(MOTIFS)).to(v.dtype)
         else:
@@ -68,11 +75,13 @@ class Sparks(MotifGNN):
         self.ready.fill_(True)
 
     def explain(self, z, i, j, v, graph, n):
-        q, _, _, degree, mean, d, c, common = self.local(z,i,j,v,self.ligand_sharing)
+        q, chem, _, degree, mean, d, c, common = self.local(z,i,j,v,self.ligand_sharing)
         count = torch.bincount(graph, minlength=n)
         masses = scatter_sum(q, graph, n)
         freq = masses/count[:,None]
         site = self.atomic_embedding(z)+self.geometry(torch.stack([degree/6,mean],-1))
+        if self.variant == 'local_chem':
+            site = site+self.environ(chem)
         nodes = scatter_sum(q[:,:,None]*site[:,None],graph,n)/masses[:,:,None].clamp_min(1e-8)+self.motif_embedding
         p = q[i,:,None]*q[j,None,:]*c[:,None,None]
         def pool(x):

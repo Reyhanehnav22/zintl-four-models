@@ -12,3 +12,5 @@ torchmetrics==1.9.0
 # Required for crystallographic duplicate checks and CIF processing.
 pymatgen==2026.10.24
 pymatgen-core==2026.12.3
+spglib==2.8.0
+matplotlib==3.11.2
