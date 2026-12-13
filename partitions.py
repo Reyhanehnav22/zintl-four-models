@@ -1,5 +1,6 @@
 """Write-once campaign records and train-only extensions for periodic crystals."""
 import hashlib
+import os
 import json
 from pathlib import Path
 from shutil import copyfile
@@ -42,7 +43,15 @@ def verify(root):
     for name in (*VARIABLE, MANIFEST):
         if digest(root / name) != record["hashes"][name]:
             raise ValueError(f"Changed campaign file: {name}")
+    anchor = os.environ.get("ZINTL_MANIFEST_SHA256")
+    if anchor and digest(root / MANIFEST) != anchor:
+        raise ValueError("Unexpected campaign manifest")
     manifest = json.loads((root / MANIFEST).read_text())
+    required = set(FIXED)
+    if manifest["calibration"]:
+        required.add("calibration.xyz")
+    if set(manifest["fixed"]) != required:
+        raise ValueError("Incomplete protected files")
     for name, expected in manifest["fixed"].items():
         if digest(root / name) != expected:
             raise ValueError(f"Changed frozen partition: {name}")
@@ -50,6 +59,14 @@ def verify(root):
     initial = manifest["members"]
     if membership(rows.iloc[:len(initial)]) != initial or (rows.iloc[len(initial):].split != "train").any():
         raise ValueError("Original assignments changed or non-training rows appended.")
+    records = membership(rows) + manifest["calibration"]
+    actual = []
+    for name in ("train.xyz", *manifest["fixed"]):
+        actual.extend(describe(read(root / name, ":", format="extxyz"),
+                               manifest["group_key"], Path(name).stem))
+    if sorted(actual, key=lambda x: x["structure_id"]) != sorted(records, key=lambda x: x["structure_id"]):
+        raise ValueError("Family metadata disagrees with campaign records.")
+    check_components(records)
     return manifest
 
 
@@ -126,6 +143,7 @@ def freeze(root, rows, key, seed, calibration):
          calibration=reserved, original_duplicates=matches,
          fixed={name: digest(root / name) for name in fixed}))
     seal(root, 0)
+    verify(root)
 
 
 def eligible(root, frames, key):
