@@ -79,3 +79,32 @@ motif_inference.py 8–100 freezes GNN outputs for one graph. The categorical en
 Ag3Pd5 test cell, icet IDs 594/596/593/595. Orbit counts 16/8/16/16 reproduced direct summation over 56 decorations within 1.39e−17 eV/atom. Energy labels were reused across equivalent decorations. Surrogate maximum probability error 0.7143. The reference midpoint 159.35 K depends on the finite grid and chosen definition. Model abstained. Q_on_reference uses the known lowest orbit only for diagnosis.
 
 prototypes.py compares supplied disjoint parents of identical unreduced composition by exp(−NF_parent/k_BT) with equal priors. Confirm disjoint states and common energy references externally. The unlabeled fcc/hcp demonstration tests execution only. Hcp is outside training support. Conditional pruning uses lower and upper three-scaled-SD energy envelopes. A state whose maximum relative weight versus the best upper envelope at maximum T is below 0.001/orbit_count may be omitted. This diagnostic retained all seven orbits. Full sums are reported. No speedup, experimental phase identification, vibrational correction, electronic-property optimization or Zintl demonstration is established.
+
+## Replay
+
+Python 3.12 with requirements.txt and a compatible torch CPU wheel. Extract evidence.zip into a separate directory and set E to its absolute path. Use a fresh W. Run from the repository. The audit uses controlled parents and never modifies the original reference. The supplied sealed copy is for the full Ca–Ge run. Set independent campaign pins as described above when reusing partitions.
+
+```bash
+set -eu
+export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
+W=$(mktemp -d)
+python audit_partitions.py "$E/jarvis_ca_ge_smoke.xyz" "$W/audit"
+python task3.py "$E/migration" "$W/zintl"
+for r in 0 1; do
+  python task3.py "$W/audit/r$r" "$W/round$r" --epochs 2 --seeds 42 43
+done
+python check_acquire.py "$W"
+curl -fLs "$(python -c 'from alloy_data import URL; print(URL)')" -o "$W/reference_data.db"
+python alloy_data.py "$W/reference_data.db" "$W/ag"
+D="$W/ag/data"
+bash run_baselines.sh "$D" "$W/original"
+python task3.py "$D" "$W/bench" --fcc-ce
+python task3.py "$D" "$W/explore" --exploratory
+python task4.py "$D" "$W/bench" "$W/thermal"
+python demo_parents.py "$W/parents"
+python prototypes.py "$D" "$W/bench" "$W/parents/spec.json" "$W/proto"
+python check_study.py "$W"
+python study_plots.py "$W"
+```
+
+For another campaign use task4.py with --parent FILE --mobile INDEX ... --count M --substitute ELEMENT and optionally --ordered ORBIT. Use zero-based indices. Run python acquire_sparks.py DATA MODEL_DIR CANDIDATES.xyz NEW.csv for protected selection. Obtain external DFT labels before following PARTITIONS.md to extend the training role. Refit and recalibrate each round. The screen command is inference only and cannot authorize admission to training.
