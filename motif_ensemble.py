@@ -16,13 +16,14 @@ import torch
 
 from models import load_model_state, make_model
 from motif_model import MOTIFS
+from partitions import MANIFEST, SEAL, digest, eligible, verify
 from prepare import metadata_id, total_energy
 from train import collate, graph, load
 
 
 def fingerprint(data):
     digest = hashlib.sha256()
-    for name in ("split.csv", "train.xyz", "validation.xyz", "test.xyz"):
+    for name in (MANIFEST, SEAL, "split.csv", "train.xyz", "validation.xyz", "test.xyz"):
         with (data / name).open("rb") as handle:
             digest.update(name.encode())
             for chunk in iter(lambda: handle.read(65536), b""):
@@ -142,6 +143,11 @@ def score(args):
     spec = json.loads((args.ensemble / "ensemble.json").read_text())
     if fingerprint(args.data) != spec["split_sha256"]:
         raise ValueError("Prepared data differs from the split used to fit this ensemble.")
+    manifest = verify(args.data)
+    if args.group_key != manifest["group_key"]:
+        raise ValueError("Grouping key must match the frozen campaign.")
+    if args.calibration is not None and digest(args.calibration) != manifest["fixed"].get("calibration.xyz"):
+        raise ValueError("Calibration must match the frozen campaign.")
     cutoff = spec["cutoff"]
     rows, structures, graphs = load(args.data, cutoff)
     train_ids = rows.loc[rows.split == "train", "structure_id"].tolist()
@@ -191,6 +197,7 @@ def score(args):
         })
 
     frames, ids, pool_graphs = input_rows(args.candidates, cutoff, elements, labeled_ids)
+    eligible(args.data, frames, args.group_key)
     energies, motifs, pairs, sharing = predict(pool_graphs, models, args.device, args.batch)
     center = energies.mean(axis=1)
     spread = energies.std(axis=1, ddof=1)

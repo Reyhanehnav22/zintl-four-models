@@ -19,8 +19,10 @@ The workflow has been tested with public data. The project still needs its resea
 For already-relaxed Zintl structures with DFT energies, use `run_pipeline.py` to prepare a shared split and train all five models. If you have individual VASP outputs, use [the DFT collection workflow](#optional-configuration-workflow-and-packaging) first.
 
 ```bash
-python run_pipeline.py labeled.xyz --group-key parent_id --out results/full_run
+python run_pipeline.py labeled.xyz --new-campaign --group-key parent_id --out results/full_run
 ```
+
+Read the [frozen partition protocol](PARTITIONS.md) before retraining. Reserve external calibration with `--calibration calibration.xyz` at initialization. Pass `--previous results/full_run/data` with additions only for the next round, replacing `--new-campaign`.
 
 Include `--group-key parent_id` when the structures carry a parent-family ID. This keeps supercells from the same family together.
 
@@ -40,7 +42,7 @@ python -m pip install -r requirements.txt
 python -m pip check
 python check_local.py --out local_check.json
 
-python prepare.py taylor_labeled.xyz --out data
+python prepare.py taylor_labeled.xyz --new-campaign --out data
 python train.py --model mpnn --device cpu --out results/mpnn
 python train.py --model weighted --device cpu --out results/weighted
 python train.py --model equivariant --device cpu --out results/equivariant
@@ -81,7 +83,7 @@ For the proposal's DFT dataset, relax each candidate externally. To ingest VASP 
 
 ```bash
 python collect_dft.py candidates.xyz dft_runs.csv --out labeled.xyz
-python run_pipeline.py labeled.xyz --group-key parent_id --out results/full_run
+python run_pipeline.py labeled.xyz --new-campaign --group-key parent_id --out results/full_run
 ```
 
 The collector checks convergence and matches each VASP starting geometry to its candidate before recording the final relaxed geometry and total energy. To start from an existing labeled extended XYZ, run `run_pipeline.py` directly. Pass `--energy-key KEY --per-atom` for a source labeled in eV/atom. Use a single compatible DFT protocol and energy convention across the full dataset, including any ordered records you merge. The pipeline trains all five models and writes shared-split metrics and a comparison JSON.
@@ -104,9 +106,10 @@ Temperature screening accepts one parent, composition and atom count per run. It
 The ideal archetypes seed the motif dictionary. The initializer updates normalized angle, radius and coordination descriptions using only training geometries with fractional memberships. An ideal-template pseudo-observation anchors each type. Then the training objective refines the prototypes jointly with the message network. Each motif fit records its descriptor bins, initial training-site support and final prototypes in `motif_dictionary.json`.
 
 ```bash
+# This example assumes the initial run reserved calibration.xyz.
 python motif_ensemble.py fit --data results/full_run/data --out results/ensemble
 python motif_ensemble.py score --data results/full_run/data --ensemble results/ensemble \
-  --candidates candidates.xyz --calibration calibration.xyz --group-key parent_id \
+  --candidates candidates.xyz --calibration results/full_run/data/calibration.xyz --group-key parent_id \
   --top 10 --out results/active_round
 python temperature.py results/active_round/candidate_scores.csv \
   --energy-key mean_eV_atom --temperature 300 600 900 \
@@ -115,7 +118,7 @@ python temperature.py results/active_round/candidate_scores.csv \
 
 The ensemble fits the same motif architecture with different seeds on a frozen split. Omit `--calibration` to rank by raw spread and structural novelty without prediction intervals. To calibrate a Gaussian spread multiplier, provide real energy labels from a separate calibration set whose formulas and families are absent from training, early stopping and testing. Specify the same group key as the fitted partition and match its energy convention. The report includes sample counts, nominal coverage, observed coverage and mean absolute coverage error on the test split. The latter averages coverage errors over nine nominal levels from 10% to 90%.
 
-Candidate priority averages three percentile ranks: ensemble energy standard deviation, nearest training distance in co-occurrence and ligand-sharing features, and motif-population convex-hull violation. The queue is a ranked list of proposed external DFT jobs. After obtaining real labels, add them to the dataset and start the next fit with the intended holdout groups frozen. For temperature screening, filter the candidate table to one parent, composition and atom count. The optional member interval propagates each model’s configuration energies together and reports empirical ensemble quantiles. It uses the ensemble-average motif descriptors and does not inherit the Gaussian calibration multiplier.
+Candidate priority averages three percentile ranks: ensemble energy standard deviation, nearest training distance in co-occurrence and ligand-sharing features, and motif-population convex-hull violation. The queue is a ranked list of proposed external DFT jobs. After obtaining real labels, submit the additions with `--previous` as described in the partition protocol. For temperature screening, filter the candidate table to one parent, composition and atom count. The optional member interval propagates each model’s configuration energies together and reports empirical ensemble quantiles. It uses the ensemble-average motif descriptors and does not inherit the Gaussian calibration multiplier.
 
 ## Test the value of shared-ligand features
 

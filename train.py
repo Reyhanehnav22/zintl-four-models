@@ -70,7 +70,9 @@ def collate(graphs, device):
 
 def load(root, cutoff, make_graph=True):
     """Validate the common external split, and optionally precompute custom graphs."""
+    from partitions import verify
     root = Path(root)
+    verify(root)
     validate_cutoff(cutoff)
     text_columns = ('structure_id', 'composition', 'group', 'split')
     csv_types = {name: str for name in (*text_columns, 'energyperatom')}

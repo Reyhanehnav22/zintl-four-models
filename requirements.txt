@@ -9,6 +9,6 @@ scipy==1.17.1
 scikit-learn==1.9.1
 matscipy==1.1.1
 torchmetrics==1.9.0
-# Used by the optional CIF supercell workflow.
+# Required for crystallographic duplicate checks and CIF processing.
 pymatgen==2026.10.24
 pymatgen-core==2026.12.3

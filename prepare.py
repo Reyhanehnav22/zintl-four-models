@@ -133,11 +133,23 @@ def main():
     parser.add_argument("--per-atom", action="store_true", help="Input energies are eV/atom")
     parser.add_argument("--group-key", help="Optional metadata field for related structure families")
     parser.add_argument("--seed", type=int, default=42)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--new-campaign", action="store_true")
+    mode.add_argument("--previous", type=Path, help="Previous sealed data directory. Input is additions only.")
+    parser.add_argument("--calibration", type=Path, help="Reserve external calibration at campaign creation")
     args = parser.parse_args()
+    if args.previous and args.calibration:
+        parser.error("Calibration is frozen by the initial campaign.")
+    if args.group_key is not None and (not args.group_key.strip() or args.group_key in
+            {"structure_id", "REF_energy", "config_type", "config_weight", "config_energy_weight"}):
+        parser.error("Choose a stable family metadata field.")
 
     frames = read(args.input, index=":", format="extxyz")
     if not frames:
         raise ValueError("The input contains no structures.")
+    from partitions import eligible, extend, freeze
+    if args.previous:
+        manifest = eligible(args.previous, frames, args.group_key)
     rows = []
     seen = set()
     for atoms in frames:
@@ -160,6 +172,9 @@ def main():
         rows.append((identifier, formula, family, energy / len(atoms)))
 
     data = pd.DataFrame(rows, columns=["structure_id", "composition", "group", "energyperatom"])
+    if args.previous:
+        extend(args.previous, Path(args.out), frames, data, manifest)
+        return
     groups = connected_groups(data.composition, data.group)
     split_indices = grouped_split(frames, groups, args.seed)
     root = Path(args.out)
@@ -168,6 +183,7 @@ def main():
         data.loc[indices, "split"] = split
         write(root / f"{split}.xyz", [frames[i] for i in indices], format="extxyz", write_results=False)
     data.to_csv(root / "split.csv", index=False)
+    freeze(root, data, args.group_key, args.seed, args.calibration)
     print(data.groupby("split").size().to_string())
 
 

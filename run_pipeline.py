@@ -20,7 +20,16 @@ def main():
     parser.add_argument("--batch", type=int, default=16)
     parser.add_argument("--threads", type=int, default=4)
     parser.add_argument("--cutoff", type=float, default=5.0)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--new-campaign", action="store_true")
+    mode.add_argument("--previous", type=Path, help="Previous sealed data directory. Input is additions only.")
+    parser.add_argument("--calibration", type=Path, help="Reserve external calibration at campaign creation")
     args = parser.parse_args()
+    if args.previous and args.calibration:
+        parser.error("Calibration is frozen by the initial campaign.")
+    if args.group_key is not None and (not args.group_key.strip() or args.group_key in
+            {"structure_id", "REF_energy", "config_type", "config_weight", "config_energy_weight"}):
+        parser.error("Choose a stable family metadata field.")
     if not args.dataset.is_file():
         parser.error(f"Missing input dataset: {args.dataset}")
     if min(args.epochs, args.batch, args.threads) < 1:
@@ -43,6 +52,9 @@ def main():
         prepare.append("--per-atom")
     if args.group_key is not None:
         prepare.extend(("--group-key", args.group_key))
+    prepare.extend(["--previous", args.previous] if args.previous else ["--new-campaign"])
+    if args.calibration:
+        prepare.extend(["--calibration", args.calibration])
     execute("prepare.py", *prepare)
 
     options = [
