@@ -1,0 +1,21 @@
+{
+  "source_sha256": "d4c64660e9e1fa45c82bd8868a96ec10162195eed69636445972c05550d8d0d6",
+  "excluded_system": "Ca-Si",
+  "role": "future_external_only",
+  "ids": [
+    "JVASP-129893",
+    "JVASP-13745",
+    "JVASP-143669",
+    "JVASP-144570",
+    "JVASP-15024",
+    "JVASP-16048",
+    "JVASP-16869",
+    "JVASP-19760",
+    "JVASP-19868",
+    "JVASP-20336",
+    "JVASP-36385",
+    "JVASP-85882",
+    "JVASP-86381",
+    "JVASP-9127"
+  ]
+}

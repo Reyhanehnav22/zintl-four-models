@@ -1,5 +1,7 @@
 # Modeling chemical disorder in Zintl phases
 
+[Chemical arrangement study and validation curves](ARRANGEMENTS.md)
+
 [Tasks 3 and 4 — methods, results, limitations and replay](STUDY.md) · [Frozen partitions](PARTITIONS.md)
 
 This project implements parts of the Gorai–Sparks proposal for learning how local structural motifs affect the energetics of disordered Zintl phases. Its main model is a motif-based graph neural network. It softly assigns each atomic environment to learned motif archetypes and passes messages using motif populations, co-occurrence, distances, and shared ligands across periodic boundaries. Four atom-level baselines (MPNN, weighted MPNN, an equivariant e3nn GNN, and official MACE) use the same data split for comparison.
