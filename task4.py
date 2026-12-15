@@ -32,7 +32,11 @@ def members(root, folder):
         state=torch.load(folder/f'member-{seed}.pt',map_location='cpu',weights_only=True)
         if state['stamp']!=stamp:
             raise ValueError('Different checkpoint split')
-        net=Sparks('local_chem' if meta.get('exploratory') else 'full')
+        if meta.get('chemical'):
+            from chemical_motif import ChemicalMotif
+            net=ChemicalMotif('chemical_sro',meta['elements'])
+        else:
+            net=Sparks('local_chem' if meta.get('exploratory') else 'full')
         net.load_state_dict(state['state'])
         result.append((net.eval(),state['mu'],state['sd']))
     return result, meta['scale'] if meta['scale'] is not None else 1.

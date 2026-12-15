@@ -1,5 +1,9 @@
 # Modeling chemical disorder in Zintl phases
 
+**Start here for Sparks–Gorai Tasks 3 and 4** · [Input format, training and temperature screening](START_HERE.md)
+
+After installing the requirements and preparing your periodic structures and reference energies, run `python run_zintl.py zintl.json first_run`. The default configuration trains the chemical motif ensemble and reports validation metrics. For temperature screening, supply a compatible parent library and a target composition as shown in [the public example](example/check.json). Project-specific Zintl accuracy and transition temperatures remain unverified.
+
 [Chemical arrangement study and validation curves](ARRANGEMENTS.md)
 
 [Tasks 3 and 4 — methods, results, limitations and replay](STUDY.md) · [Frozen partitions](PARTITIONS.md)

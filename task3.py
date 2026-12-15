@@ -33,7 +33,9 @@ def fcc_features(a):
     return vector
 
 
-def run(root, out, epochs, seeds, ce, exploratory=False):
+def run(root, out, epochs, seeds, ce, exploratory=False, chemical=False):
+    if chemical and not exploratory:
+        raise ValueError('Chemical workflow is validation-only')
     if epochs < 2 or len(set(seeds)) != len(seeds) or len(seeds)<2:
         raise ValueError('Use at least two unique seeds and two epochs')
     torch.set_num_threads(1)
@@ -42,6 +44,7 @@ def run(root, out, epochs, seeds, ce, exploratory=False):
     stamp = fingerprint(root)
     df, frames, graphs = load(root,5.)
     tr,va,te = (df[df.split==s].reset_index(drop=True) for s in ('train','validation','test'))
+    elements = sorted({int(z) for sid in tr.structure_id for z in frames[sid].numbers})
     mu, sd = float(tr.energyperatom.mean()),float(tr.energyperatom.std(ddof=0))
     sd = sd or 1.
     sets = dict(validation=va, test=te)
@@ -80,7 +83,12 @@ def run(root, out, epochs, seeds, ce, exploratory=False):
         for arm in (('local_chem',) if exploratory else ARMS):
             torch.manual_seed(seed)
             rng = np.random.default_rng(seed)
-            net = Sparks(arm)
+            if chemical:
+                from chemical_motif import ChemicalMotif
+                net = ChemicalMotif('chemical_sro',elements)
+                arm = 'chemical_sro'
+            else:
+                net = Sparks(arm)
             net.refine(lambda:batches(tr))
             optimizer = torch.optim.AdamW(net.parameters(),lr=.002)
             schedule = torch.optim.lr_scheduler.CosineAnnealingLR(optimizer,epochs)
@@ -99,19 +107,22 @@ def run(root, out, epochs, seeds, ce, exploratory=False):
                     optimizer.step()
                 schedule.step()
             net.eval()
-            if arm in ('full','local_chem'):
+            if arm in ('full','local_chem','chemical_sro'):
                 torch.save(dict(state=net.state_dict(),mu=mu,sd=sd,stamp=stamp),out/f'member-{seed}.pt')
             with torch.no_grad():
                 for part,rows in sets.items():
-                    if part=='calibration' and arm not in ('full','local_chem'):
+                    if part=='calibration' and arm not in ('full','local_chem','chemical_sro'):
                         continue
                     outputs=[net.explain(*batch) for batch in batches(rows)]
                     pred=torch.cat([v['energy'] for v in outputs]).numpy().astype(float)*sd+mu
-                    if arm in ('full','local_chem'):
+                    if arm in ('full','local_chem','chemical_sro'):
                         ensemble[part].append(pred)
                         terms={k:torch.cat([v[k] for v in outputs]).numpy()*sd for k in ('site','pair','phi','baseline')}
                         terms['baseline']+=mu
                         recon=terms['baseline']+terms['site'].sum(1)+terms['pair'].sum((1,2))+terms['phi']
+                        if chemical:
+                            terms["chemical_energy"]=torch.cat([v["chemical_energy"] for v in outputs]).numpy()*sd
+                            recon=recon+terms["chemical_energy"]
                         np.testing.assert_allclose(recon,pred,atol=2e-6)
                         np.savez(out/f'terms-{seed}-{part}.npz',ids=rows.structure_id.to_numpy(str),**terms)
                     if part!='calibration':
@@ -132,7 +143,7 @@ def run(root, out, epochs, seeds, ce, exploratory=False):
             pd.DataFrame(dict(nominal=levels,observed=observed)).to_csv(out/f'coverage-{part}.csv',index=False)
     assert stamp == fingerprint(root)
     pd.DataFrame(report).to_csv(out/'metrics.csv',index=False)
-    (out/'run.json').write_text(json.dumps(dict(stamp=stamp,epochs=epochs,seeds=seeds,scale=scale,exploratory=exploratory),allow_nan=False))
+    (out/'run.json').write_text(json.dumps(dict(stamp=stamp,epochs=epochs,seeds=seeds,scale=scale,exploratory=exploratory,chemical=chemical,elements=elements),allow_nan=False))
 
 
 if __name__=='__main__':
