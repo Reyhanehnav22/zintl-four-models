@@ -1,5 +1,17 @@
-# Task 3 and Task 4 workflow
-Based on review/chemical-arrangements 9d14ca23b25cd2ff4ff9ea4b9f3b306bd2a210aa65e5cbeafd5c1b61ed75905a. Use Python 3.12 and requirements.txt. Start here for this workflow. The earlier notebook does not contain this command.
+# Motif training and temperature screening
+
+[Open Tasks 3 and 4 in Colab](https://colab.research.google.com/github/Reyhanehnav22/zintl-four-models/blob/main/Zintl_Tasks_3_4.ipynb)
+
+Choose a mode in the first cell, then select **Runtime → Run all**.
+
+- **public** downloads the icet Ag–Pd database and verifies its checksum. Two short training runs exercise the workflow on CPU.
+- **research** opens a file picker. Select `zintl.xyz`, `calibration.xyz` and your optional `zintl.json` together. For temperature screening include the catalog and parent structures. Use plain filenames without subdirectories. Upload research data only if your group permits using Colab.
+
+Keep the downloaded results archive private. It contains checkpoints and, for new research campaigns, copies of the data splits. Save it before disconnecting. The five-model comparison has its own notebook linked from the README.
+
+## Local execution
+
+Use Python 3.12 in a fresh environment.
 
     python -m pip install -r requirements.txt
     python run_zintl.py zintl.json first_run

@@ -1,5 +1,9 @@
 # Modeling chemical disorder in Zintl phases
 
+[Open Tasks 3 and 4 in Colab](https://colab.research.google.com/github/Reyhanehnav22/zintl-four-models/blob/main/Zintl_Tasks_3_4.ipynb) · [Open the five-model comparison in Colab](https://colab.research.google.com/github/Reyhanehnav22/zintl-four-models/blob/main/Zintl_Four_Models_Visible_GNN.ipynb)
+
+The first notebook runs the public Ag–Pd example on CPU by default. Choose `research` in the first cell for project data. The second notebook compares the five models on a labeled dataset.
+
 **Start here for Sparks–Gorai Tasks 3 and 4** · [Input format, training and temperature screening](START_HERE.md)
 
 After installing the requirements and preparing your periodic structures and reference energies, run `python run_zintl.py zintl.json first_run`. The default configuration trains the chemical motif ensemble and reports validation metrics. For temperature screening, supply a compatible parent library and a target composition as shown in [the public example](example/check.json). Project-specific Zintl accuracy and transition temperatures remain unverified.
@@ -20,7 +24,7 @@ This project implements parts of the Gorai–Sparks proposal for learning how lo
 | **Task 4 · Temperature-dependent screening** | Apply Boltzmann weights to a supplied ensemble of configurations with a shared composition and cell size. Report configuration probabilities, configurational free energy, and temperature-weighted motif statistics. |
 | **Task 5 · DFT validation loop** | Rank candidate structures using model disagreement and motif novelty to form a queue for external DFT. Return converged labels to the next training round. |
 
-The workflow has been tested with public data. The project still needs its research DFT dataset for assessment of energy accuracy, uncertainty calibration, and transition temperatures. The Colab notebook includes the model code and the upstream MACE source and license.
+The workflow has been tested with public data. The project still needs its research DFT dataset for assessment of energy accuracy, uncertainty calibration, and transition temperatures. The five-model notebook includes the model code and the upstream MACE source and license.
 
 ## Train on your dataset
 
@@ -38,7 +42,7 @@ Use an ordered, fully periodic extended XYZ file with a unique `structure_id` fo
 
 The automatic split holds out reduced compositions. With `--group-key parent_id`, every connected composition and family component stays in one partition, even if a family spans multiple compositions or a composition spans multiple families. The default split reserves about 20% of components for test and then 20% of the remainder for validation. It requires at least five independent components and at least one training structure containing every element. If the seeded draw misses an element, preparation solves a binary assignment with the same component counts and element coverage. That solver uses only group membership and species. If the dataset is from one parent or one composition, establish a grouping and holdout protocol suitable for that research question before fitting.
 
-In Colab, use Python 3.12 and run the notebook in order. Set the dataset path or upload one file in the data cell, confirm the energy and grouping settings, then run each model. `BACKEND = "auto"` selects CUDA when an NVIDIA device is visible. The pinned CUDA 12.4 wheel is intended for compatible devices such as T4, L4 and A100. CPU is available for smoke checks or fitting. Each model run requires a fresh output directory.
+For the five-model notebook in Colab, use Python 3.12 and run the notebook in order. Set the dataset path or upload one file in the data cell, confirm the energy and grouping settings, then run each model. `BACKEND = "auto"` selects CUDA when an NVIDIA device is visible. The pinned CUDA 12.4 wheel is intended for compatible devices such as T4, L4 and A100. CPU is available for smoke checks or fitting. Each model run requires a fresh output directory.
 
 For Linux CPU execution outside Colab, use a fresh Python 3.12 environment.
 
@@ -79,7 +83,7 @@ For CUDA, use the `torch==2.5.1+cu124` wheel from `https://download.pytorch.org/
 
 - **`supercells.py`.** With default settings, the generator chooses a diagonal repeat with 50–100 atoms and requests four random arrangements. Repeat selection prioritizes lower maximum site-occupancy rounding error, then a lower condition number of the supercell lattice. Largest-remainder rounding preserves the number of copies of each site. A species-aware periodic structure comparison rejects symmetry-equivalent candidates at the tolerances recorded in the output report. If fewer than four candidates are found in the default mode, the command fails without writing a partial dataset. Use `--repeat A B C` and `--count N` for explicit sampling. Sites with actual vacancies require a separate occupancy policy.
 - **`screen.py`.** Each candidate is checked for geometry, a unique ID and element coverage when checkpoint metadata is available. Custom predictions use the saved normalization. MACE uses its exported model precision and divides cell energy by atom count. The CSV and its ensemble summary group by parent and reduced composition. Their spread is descriptive of the sampled configurations.
-- **`requirements.txt` and notebook.** Pinned the numerical and upstream packages tested together on Python 3.12. The notebook installs the appropriate PyTorch wheel in an isolated runtime and checks package consistency, keeping Colab's preinstalled Torch, NumPy and associated packages out of the training environment. Visible source cells match the standalone project files. Each model writes held-out predictions and metrics, and the notebook exports a comparison only after all four complete.
+- **`requirements.txt` and notebook.** Pinned the numerical and upstream packages tested together on Python 3.12. The notebook installs the appropriate PyTorch wheel in an isolated runtime and checks package consistency, keeping Colab's preinstalled Torch, NumPy and associated packages out of the training environment. Visible source cells match the standalone project files. Each model writes held-out predictions and metrics, and the notebook exports a comparison only after all five complete.
 
 ```bash
 python supercells.py parent.cif --out candidates.xyz
