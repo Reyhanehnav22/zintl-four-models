@@ -8,12 +8,22 @@ import spglib
 
 
 def orbits(parent, mobile, count, limit=10000, tol=1e-5):
-    """Enumerate decorations on one binary sublattice. Keep spectator species fixed."""
+    """Enumerate one mobile sublattice. Scalar counts retain binary output."""
+    binary = isinstance(count, (int, np.integer))
+    counts = (int(count),) if binary else tuple(count)
+    if not counts or any(type(c) is not int or c <= 0 for c in counts):
+        raise ValueError('Require positive integer counts')
     mobile = np.array(sorted(mobile), dtype=int)
     m = len(mobile)
-    if len(set(mobile)) != m or not 0 < count < m or mobile.min()<0 or mobile.max()>=len(parent):
+    if len(set(mobile)) != m or not 0 < sum(counts) < m or mobile.min()<0 or mobile.max()>=len(parent):
         raise ValueError('Invalid mobile sublattice or substitution count')
-    if not parent.pbc.all() or comb(m,count)>limit:
+    remaining, size = m, 1
+    for c in counts:
+        size *= comb(remaining,c)
+        remaining -= c
+        if size > limit:
+            raise ValueError('Exact enumeration limit exceeded')
+    if not parent.pbc.all():
         raise ValueError('Require periodic cell and tractable exact enumeration')
     numbers = parent.numbers.copy()
     numbers[mobile]=max(numbers)+1
@@ -30,16 +40,25 @@ def orbits(parent, mobile, count, limit=10000, tol=1e-5):
         if len(set(perm))!=m or dist.min(1).max()>2*tol:
             raise ValueError('Ambiguous symmetry mapping')
         perms.add(tuple(perm))
-    states=set(combinations(range(m),count))
+    def decorate(available, k=0):
+        if k == len(counts):
+            yield ()
+            return
+        for chosen in combinations(sorted(available),counts[k]):
+            for rest in decorate(available.difference(chosen),k+1):
+                yield (chosen,)+rest
+    states=set(decorate(set(range(m))))
     result=[]
     while states:
         rep=min(states)
-        orbit={tuple(sorted(perm[i] for i in rep)) for perm in perms}
+        orbit={tuple(tuple(sorted(perm[i] for i in block)) for block in rep) for perm in perms}
         if not orbit<=states:
             raise ValueError('Non-closed symmetry action')
         states-=orbit
-        result.append([tuple(mobile[list(s)]) for s in sorted(orbit)])
-    assert sum(map(len,result))==comb(m,count)
+        mapped = [tuple(tuple(int(mobile[i]) for i in block) for block in state)
+                  for state in sorted(orbit)]
+        result.append([s[0] for s in mapped] if binary else mapped)
+    assert sum(map(len,result))==size
     return result
 
 

@@ -37,6 +37,13 @@ def seal(root, index, previous=None):
     })
 
 
+def check_references(frames):
+    tags = {a.info.get('formation_reference') for a in frames}
+    protocols = {a.info.get('dft_protocol') for a in frames}
+    if len(tags)>1 or len(protocols)>1:
+        raise ValueError('Mixed energy references or DFT protocols')
+
+
 def verify(root):
     root = Path(root)
     record = json.loads((root / SEAL).read_text())
@@ -61,9 +68,13 @@ def verify(root):
         raise ValueError("Original assignments changed or non-training rows appended.")
     records = membership(rows) + manifest["calibration"]
     actual = []
+    frames = []
     for name in ("train.xyz", *manifest["fixed"]):
-        actual.extend(describe(read(root / name, ":", format="extxyz"),
+        batch = read(root / name, ":", format="extxyz")
+        frames.extend(batch)
+        actual.extend(describe(batch,
                                manifest["group_key"], Path(name).stem))
+    check_references(frames)
     if sorted(actual, key=lambda x: x["structure_id"]) != sorted(records, key=lambda x: x["structure_id"]):
         raise ValueError("Family metadata disagrees with campaign records.")
     check_components(records)
@@ -135,6 +146,7 @@ def freeze(root, rows, key, seed, calibration):
         frames.extend(extra)
         fixed.append("calibration.xyz")
         copyfile(calibration, root / "calibration.xyz")
+    check_references(frames)
     check_components(members + reserved)
     matches = duplicates(frames, len(frames))
     if matches:
@@ -163,6 +175,7 @@ def eligible(root, frames, key):
 
 
 def extend(previous, root, frames, rows, manifest):
+    check_references(read(previous / "train.xyz", ":") + list(frames))
     old = json.loads((previous / SEAL).read_text())
     root.mkdir(parents=True, exist_ok=False)
     for name in (*manifest["fixed"], *VARIABLE, MANIFEST):

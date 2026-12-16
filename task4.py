@@ -46,8 +46,12 @@ def members(root, folder):
 def screen(parent, mobile, count, substitute, models, scale, t, out, ordered=None, draws=500):
     start=time.process_time()
     out.mkdir(parents=True)
-    if len(set(parent.numbers[mobile]))!=1 or parent[mobile[0]].symbol==substitute:
-        raise ValueError('Specify one initially homogeneous binary sublattice')
+    binary = isinstance(substitute, str)
+    species = [substitute] if binary else list(substitute)
+    if (len(set(species))!=len(species) or
+            (not binary and len(species)!=len(count)) or
+            len(set(parent.numbers[mobile]))!=1 or parent[mobile[0]].symbol in species):
+        raise ValueError('Specify one initially homogeneous sublattice')
     groups=orbits(parent,mobile,count)
     if len(groups)<2:
         raise ValueError('No contrast between distinct symmetry orbits')
@@ -56,10 +60,13 @@ def screen(parent, mobile, count, substitute, models, scale, t, out, ordered=Non
     occupations=[]
     for orbit in groups:
         a=parent.copy()
-        for idx in orbit[0]:
-            a[idx].symbol=substitute
+        blocks = [(state,) for state in orbit] if binary else orbit
+        for symbol, block in zip(species,blocks[0],strict=True):
+            for idx in block:
+                a[idx].symbol=symbol
         reps.append(a)
-        occupations.append([np.mean([s in state for state in orbit]) for s in mobile])
+        occupations.append([np.mean([s in state[k] for state in blocks])
+                            for k in range(len(species)) for s in mobile])
     energies=[]
     features=[]
     names=['motif_'+m for m in MOTIFS]+[f'sro{r}_{a}_{b}' for r in range(2) for a in MOTIFS for b in MOTIFS]
@@ -81,12 +88,15 @@ def screen(parent, mobile, count, substitute, models, scale, t, out, ordered=Non
         raise ValueError('Invalid ordered reference index')
     ref=np.arange(len(g))==ordered
     obs=np.column_stack([np.mean(features,0),occupations])
-    names+=['site_'+str(i) for i in mobile]
+    names += [f'site_{i}' if binary else f'site_{i}_{symbol}'
+              for symbol in species for i in mobile]
     values,bands,phase,tc=propagate(energies,obs,g,len(parent),t,ref,draws=draws,scale=scale)
     cols=['F_eV_atom','Q']+names
     curves=pd.DataFrame(np.column_stack([t,values,*bands,phase]),columns=['T_K',*cols,
         *[c+'_low' for c in cols],*[c+'_high' for c in cols],'ordered','partial','random'])
     curves['phase']=np.array(['ordered','partial','random'])[phase.argmax(1)]
+    tied = (phase == phase.max(1,keepdims=True)).sum(1)>1
+    curves.loc[tied,'phase']='unresolved'
     curves['confidence']=phase.max(1)
     if ambiguous:
         curves[['ordered','partial','random','confidence','Q','Q_low','Q_high']] = np.nan

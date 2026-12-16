@@ -14,6 +14,7 @@ from train import load, graph, collate, metrics
 from motif_ensemble import calibration_scale, fingerprint
 from partitions import verify, describe
 from sparks_model import Sparks
+from motif_model import MOTIFS
 
 ARMS = ('full','no_ubem','no_anneal','no_sparse','no_chem','no_pair','no_phi','no_sharing','fixed')
 
@@ -79,14 +80,14 @@ def run(root, out, epochs, seeds, ce, exploratory=False, chemical=False):
         for part in ('validation','test'):
             record('fcc_pair_ce',0,part,fit.predict(features(sets[part])))
     ensemble = {name:[] for name in sets}
+    arms = ('chemical_sro',) if chemical else (('local_chem',) if exploratory else ARMS)
     for seed in seeds:
-        for arm in (('local_chem',) if exploratory else ARMS):
+        for arm in arms:
             torch.manual_seed(seed)
             rng = np.random.default_rng(seed)
             if chemical:
                 from chemical_motif import ChemicalMotif
                 net = ChemicalMotif('chemical_sro',elements)
-                arm = 'chemical_sro'
             else:
                 net = Sparks(arm)
             net.refine(lambda:batches(tr))
@@ -124,6 +125,17 @@ def run(root, out, epochs, seeds, ce, exploratory=False, chemical=False):
                             terms["chemical_energy"]=torch.cat([v["chemical_energy"] for v in outputs]).numpy()*sd
                             recon=recon+terms["chemical_energy"]
                         np.testing.assert_allclose(recon,pred,atol=2e-6)
+                        if chemical and part=='validation':
+                            columns = {'structure_id':rows.structure_id.to_numpy(),
+                                       'baseline':terms['baseline'],'shell':terms['phi'],
+                                       'chemical':terms['chemical_energy']}
+                            for k,name in enumerate(MOTIFS):
+                                columns['site_'+name]=terms['site'][:,k]
+                                for l in range(k+1,len(MOTIFS)):
+                                    columns[f'pair_{name}_{MOTIFS[l]}']=terms['pair'][:,k,l]
+                            breakdown=pd.DataFrame(columns)
+                            np.testing.assert_allclose(breakdown.iloc[:,1:].sum(axis=1),pred,atol=2e-6)
+                            breakdown.to_csv(out/f'contributions-{seed}-validation.csv',index=False)
                         np.savez(out/f'terms-{seed}-{part}.npz',ids=rows.structure_id.to_numpy(str),**terms)
                     if part!='calibration':
                         record(arm,seed,part,pred)

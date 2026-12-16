@@ -14,6 +14,8 @@ After installing the requirements and preparing your periodic structures and ref
 
 This project implements parts of the Gorai–Sparks proposal for learning how local structural motifs affect the energetics of disordered Zintl phases. Its main model is a motif-based graph neural network. It softly assigns each atomic environment to learned motif archetypes and passes messages using motif populations, co-occurrence, distances, and shared ligands across periodic boundaries. Four atom-level baselines (MPNN, weighted MPNN, an equivariant e3nn GNN, and official MACE) use the same data split for comparison.
 
+[Formation energies, competing phases and motif contributions](START_HERE.md#formation-energies-and-competing-phases)
+
 ## How the code maps to the proposal
 
 | Proposal stage | Current implementation |
@@ -21,7 +23,7 @@ This project implements parts of the Gorai–Sparks proposal for learning how lo
 | **Task 1 · Prototype selection** | Start with a supplied parent CIF. Database mining and automatic Wyckoff-based prototype classification remain external. |
 | **Task 2 · Ordered and disordered DFT data** | Generate four candidate supercells of 50–100 atoms by default and filter symmetry-equivalent arrangements. After external VASP relaxation, import the converged geometry and total energy for each candidate. |
 | **Task 3 · Motif-based energy model** | Refine four archetypes on training structures, learn soft assignments and motif interactions, and compare the motif GNN against four baselines. Independently fitted motif models estimate energy spread. Separate labeled families support interval calibration. |
-| **Task 4 · Temperature-dependent screening** | Apply Boltzmann weights to a supplied ensemble of configurations with a shared composition and cell size. Report configuration probabilities, configurational free energy, and temperature-weighted motif statistics. |
+| **Task 4 · Temperature-dependent screening** | Enumerate symmetry orbits on one mobile sublattice, including multiple substituting species. Compare equal-size templates of identical composition and report occupations, motif statistics and configurational free energies. |
 | **Task 5 · DFT validation loop** | Rank candidate structures using model disagreement and motif novelty to form a queue for external DFT. Return converged labels to the next training round. |
 
 The workflow has been tested with public data. The project still needs its research DFT dataset for assessment of energy accuracy, uncertainty calibration, and transition temperatures. The five-model notebook includes the model code and the upstream MACE source and license.

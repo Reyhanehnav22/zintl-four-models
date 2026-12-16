@@ -17,6 +17,7 @@ from orbit_thermo import distribution
 def compare(data, models, specs, temperatures, out):
     t = np.asarray(temperatures, float)
     nets, scale = members(data, models)
+    calibrated = json.loads((models/'run.json').read_text()).get('scale') is not None
     known = set.union(*(set(a.get_chemical_symbols()) for a in read(data/'train.xyz', ':')))
     if len(specs) < 2:
         raise ValueError('Need two or more distinct prototype cells')
@@ -28,17 +29,22 @@ def compare(data, models, specs, temperatures, out):
         a = read(spec['file'])
         sites = spec['mobile']
         sub, count = spec['substitute'], spec['count']
-        if (not name or name in names or not isinstance(count, int) or
-                not 0 < count < len(sites) or len(set(sites)) != len(sites) or
-                any(type(i) is not int or i < 0 or i >= len(a) for i in sites)):
-            raise ValueError('Invalid name or mobile site specification')
-        if (set(a.get_chemical_symbols()) | {sub}) - known:
+        species, counts = ([sub],[count]) if isinstance(sub,str) else (sub,count)
+        if (not name or name in names or not species or len(species)!=len(counts)
+                or len(set(species))!=len(species)
+                or any(type(c) is not int or c<=0 for c in counts)
+                or sum(counts)>=len(sites) or len(set(sites))!=len(sites)
+                or any(type(i) is not int or i<0 or i>=len(a) for i in sites)):
+            raise ValueError('Invalid template or mobile site specification')
+        if (set(a.get_chemical_symbols()) | set(species)) - known:
             raise ValueError('Species outside training domain')
-        if len(set(a.numbers[sites])) != 1 or a[sites[0]].symbol == sub:
-            raise ValueError('Require a homogeneous binary substitution sublattice')
+        if len(set(a.numbers[sites]))!=1 or a[sites[0]].symbol in species:
+            raise ValueError('Require a homogeneous substitution sublattice')
         decorated = a.copy()
-        for i in sites[:count]:
-            decorated[i].symbol = sub
+        remaining = iter(sites)
+        for symbol, amount in zip(species,counts,strict=True):
+            for _ in range(amount):
+                decorated[next(remaining)].symbol = symbol
         composition = sorted(decorated.get_chemical_symbols())
         if inputs and composition != target:
             raise ValueError('Need identical composition and atom count')
@@ -62,12 +68,21 @@ def compare(data, models, specs, temperatures, out):
         multiplicities.append(g)
         frame = pd.read_csv(folder/'curves.csv').copy()
         frame.insert(0,'prototype',names[idx])
-        for site in sites:
-            p = frame[f'site_{site}']
-            frame[f'p_{site}_{sub}'] = p
-            frame[f'p_{site}_{a[site].symbol}'] = 1-p
-        if not np.allclose(frame[[f'site_{i}' for i in sites]].sum(axis=1), count):
-            raise ValueError('Site probability mass mismatch')
+        frame['energy_scale_fitted'] = calibrated
+        species, counts = ([sub],[count]) if isinstance(sub,str) else (sub,count)
+        occupancies = {}
+        for symbol, amount in zip(species,counts,strict=True):
+            cols = [f'site_{i}' if isinstance(sub,str) else f'site_{i}_{symbol}' for i in sites]
+            if not np.allclose(frame[cols].sum(axis=1),amount):
+                raise ValueError('Site probability mass mismatch')
+            for i, col in zip(sites,cols):
+                occupancies[f'p_{i}_{symbol}'] = frame[col]
+        for i in sites:
+            host_p = 1-sum(occupancies[f'p_{i}_{s}'] for s in species)
+            if (host_p < -1e-8).any():
+                raise ValueError('Invalid occupation probability')
+            occupancies[f'p_{i}_{a[i].symbol}'] = host_p.clip(0,1)
+        frame = pd.concat([frame,pd.DataFrame(occupancies)],axis=1)
         frames.append(frame)
         ranks.append(pd.read_csv(folder/'ranked.csv').assign(prototype=names[idx]))
     n = len(target)
